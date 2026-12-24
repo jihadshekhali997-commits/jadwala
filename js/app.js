@@ -81,7 +81,7 @@ window.__switchSem = switchSem;
 /* ---------- العرض العام للطلاب (بلا تسجيل دخول) ---------- */
 let PUB = { sems: [], ready: false };
 function startPublic() {
-  S.unsub.pubCfg = S.backend.watchConfig(({ college, rooms }) => { S.college = college; S.rooms = rooms || []; S.configReady = true; pickDefaultSem(); if (S.publicMode) switchSem(); else render(); }, () => {});
+  S.unsub.pubCfg = S.backend.watchConfig(({ college, rooms }) => { S.college = college; S.rooms = rooms || []; S.configReady = true; pickDefaultSem(); if (S.publicMode) switchSem(); else render(); }, () => { S.configReady = true; render(); });
   S.unsub.pub = S.backend.watchPublished(list => {
     PUB = { sems: list, ready: true };
     S.sems = list; pickDefaultSem(); if (S.publicMode) switchSem(); else render();
@@ -163,7 +163,7 @@ function loginView() {
       <label class="field"><span>كلمة المرور</span><input class="in" type="password" id="lgPw" dir="ltr" autocomplete="current-password" required></label>
       <button class="btn primary" type="submit" id="lgBtn">دخول</button>
       ${demo ? `<div class="alert info small"><b>حسابات التجربة</b> (كلمة المرور demo1234):<div class="stack" style="gap:6px;margin-top:6px">${S.demoUsers.map(u => `<button type="button" class="btn sm" data-act="demoLogin" data-e="${u.email}">${esc(u.name)}</button>`).join('')}</div></div>`
-        : `<div class="row between small"><button type="button" class="btn ghost sm" data-act="forgot">نسيت كلمة المرور؟</button><button type="button" class="btn ghost sm" data-act="ownerSignup">مالك النظام: إنشاء الحساب الأول</button></div>`}
+        : `<div class="row between small"><button type="button" class="btn ghost sm" data-act="forgot">نسيت كلمة المرور؟</button>${S.configReady && !S.college ? '<button type="button" class="btn ghost sm" data-act="ownerSignup">مالك النظام: إنشاء الحساب الأول</button>' : ''}</div>${S.college ? '<p class="tiny muted">الحسابات ينشئها مدير النظام فقط. الطلاب لا يحتاجون إلى حساب.</p>' : ''}`}
     </form></section></div>`;
 }
 function boardArt() {
@@ -179,7 +179,7 @@ async function doLogin() {
   catch (e) { toast(S.errText(e), true); b.disabled = false; b.textContent = 'دخول'; }
 }
 ACT.forgot = async () => { const e = $('lgEmail').value.trim(); if (!e) { toast('اكتب بريدك الإلكتروني أولاً', true); return; } await run(() => S.backend.resetPassword(e), 'أُرسل رابط تعيين كلمة المرور إلى بريدك'); };
-ACT.ownerSignup = () => openOverlay(`<form class="modal" data-act-submit="ownerCreate"><h2>إنشاء حساب مالك النظام</h2><p class="small muted">هذا لأول مرة فقط، وبالبريد المكتوب في ملف الإعدادات. بعدها يضيف المالك باقي المستخدمين من داخل النظام.</p>
+ACT.ownerSignup = () => !S.college && openOverlay(`<form class="modal" data-act-submit="ownerCreate"><h2>إنشاء حساب مالك النظام</h2><p class="small muted">هذا لأول مرة فقط، وبالبريد المكتوب في ملف الإعدادات. بعدها يضيف المالك باقي المستخدمين من داخل النظام.</p>
   <label class="field"><span>البريد</span><input class="in" id="owEmail" dir="ltr" value="${esc(OWNER_EMAIL)}" readonly></label>
   <label class="field"><span>كلمة المرور (8 أحرف على الأقل)</span><input class="in" type="password" id="owPw" dir="ltr" minlength="8" required autofocus></label>
   <div class="row end"><button type="button" class="btn" data-act="closeOv">إلغاء</button><button class="btn primary" type="submit">إنشاء</button></div></form>`, { center: true });
