@@ -1,0 +1,48 @@
+rules_version = '2';
+// قواعد حماية نظام "جدولة". انسخها كاملة إلى Firebase Console > Firestore Database > Rules ثم Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ⚙️ غيّر هذا البريد إلى بريد مالك النظام (بأحرف صغيرة، ومطابقاً لـ OWNER_EMAIL في js/config.js)
+    function ownerEmail() { return 'jihad97shekh@gmail.com'; }
+
+    function signedIn() { return request.auth != null; }
+    function profile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function isActive() { return hasProfile() && profile().active == true; }
+    function isAdmin() { return isActive() && profile().role == 'admin'; }
+    function semester(sid) { return get(/databases/$(database)/documents/semesters/$(sid)).data; }
+
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        || (signedIn() && request.auth.uid == uid && request.auth.token.email == ownerEmail()
+            && request.resource.data.role == 'admin' && request.resource.data.email == ownerEmail());
+      allow update, delete: if isAdmin();
+    }
+
+    // اسم الكلية والأقسام والقاعات: يقرؤها الجميع لأن صفحة الطلاب بلا تسجيل دخول
+    match /config/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /semesters/{sid} {
+      allow read: if isActive() || resource.data.published == true;
+      allow write: if isAdmin();
+
+      match /depts/{deptId} {
+        allow read: if isActive() || semester(sid).published == true;
+        allow create, update: if isAdmin()
+          || (isActive() && profile().role == 'dept' && profile().dept == deptId
+              && semester(sid).status == 'open'
+              && request.resource.data.keys().hasOnly(['sessions', 'cohorts', 'updatedAt', 'updatedBy'])
+              && request.resource.data.sessions is list && request.resource.data.sessions.size() <= 500
+              && request.resource.data.cohorts is map
+              && request.resource.data.updatedAt == request.time);
+        allow delete: if isAdmin();
+      }
+    }
+  }
+}
