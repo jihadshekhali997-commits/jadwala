@@ -1,12 +1,13 @@
 // نقطة التشغيل: اختيار الخادم، الدخول، الهيكل، التنقل
 import { FIREBASE_CONFIG, OWNER_EMAIL } from './config.js';
-import { S, ACT, ON, $, esc, sem, isAdmin, deptName, STATUS, toast, openOverlay, closeOverlay, run, ICON, LOGO, opts } from './core.js';
+import { S, ACT, ON, $, esc, sem, isAdmin, deptName, STATUS, toast, openOverlay, closeOverlay, run, ICON, LOGO, opts, ROLES } from './core.js';
 import { viewDash, viewProgram, viewCohorts, viewRooms, viewTables } from './pages.js';
+import { viewExams, publicExams, ensureExams, resetExams } from './exams.js';
 import { viewSetup, viewSems, viewUsers, viewDepts, viewRoomCfg, viewData, bindDrop, resetUsersCache } from './admin.js';
 
 const app = $('app');
 const ROUTES = {
-  dash: ['لوحة المتابعة', viewDash], program: ['برنامج القسم', viewProgram], cohorts: ['الدفعات والفئات', viewCohorts], rooms: ['إشغال القاعات', viewRooms], tables: ['الجداول والطباعة', viewTables],
+  dash: ['لوحة المتابعة', viewDash], program: ['برنامج القسم', viewProgram], cohorts: ['الدفعات والفئات', viewCohorts], rooms: ['إشغال القاعات', viewRooms], tables: ['الجداول والطباعة', viewTables], exams: ['الامتحانات', viewExams],
   sems: ['الفصول الدراسية', viewSems, 1], users: ['المستخدمون', viewUsers, 1], depts: ['الكلية والأقسام', viewDepts, 1], roomcfg: ['القاعات والمخابر', viewRoomCfg, 1], data: ['الاستيراد والتصدير', viewData, 1]
 };
 
@@ -25,9 +26,10 @@ async function boot() {
   S.route = location.hash.slice(1) || 'dash'; readPublicHash();
   render();
 }
-/** رابط الطلاب: #public أو #public/telecom أو #public/telecom/2 */
+/** رابط الطلاب: #public/telecom/2 للأسبوعي، و #exams-public/telecom/2 للامتحانات */
 function readPublicHash() {
-  const [p, dept, y] = decodeURIComponent(location.hash.slice(1)).split('/'); if (p !== 'public') return false;
+  const [p, dept, y] = decodeURIComponent(location.hash.slice(1)).split('/'); if (p === 'exams-public') { S.pubTab = 'exams'; S.publicExWant = dept ? { dept, year: +y || 0 } : null; return true; }
+  if (p !== 'public') return false; S.pubTab = 'week';
   S.publicWant = dept ? { dept, year: +y || 0 } : null; return true;
 }
 function applyPublicWant() {
@@ -38,8 +40,8 @@ ACT.demoReset = () => S.backend.reset();
 
 async function onAuth(u) {
   Object.values(S.unsub).forEach(f => typeof f === 'function' && f()); S.unsub = {};
-  S.authUser = u; S.profile = null; S.configReady = false; S.deptsReady = false; S.sems = []; S.depts = {}; resetUsersCache();
-  if (!u) { S.authReady = true; S.publicMode = location.hash.startsWith('#public'); startPublic(); render(); return; }
+  S.authUser = u; S.profile = null; S.configReady = false; S.deptsReady = false; S.sems = []; S.depts = {}; resetUsersCache(); resetExams();
+  if (!u) { S.authReady = true; S.publicMode = /^#(exams-)?public/.test(location.hash); startPublic(); render(); return; }
   try {
     let p = await S.backend.getProfile(u.uid);
     if (!p && u.email === OWNER_EMAIL.toLowerCase() && S.backend.mode === 'firebase') {
@@ -84,8 +86,10 @@ function startPublic() {
     PUB = { sems: list, ready: true };
     S.sems = list; pickDefaultSem(); if (S.publicMode) switchSem(); else render();
   }, () => { PUB.ready = true; render(); });
+  ensureExams(true);
 }
-ACT.goPublic = () => { S.publicMode = true; history.replaceState(null, '', '#public'); switchSem(); };
+ACT.pubTab = el => { S.pubTab = el.dataset.v; history.replaceState(null, '', el.dataset.v === 'exams' ? '#exams-public' : '#public'); render(true); };
+ACT.goPublic = () => { S.pubTab = PUB.sems.length ? 'week' : 'exams'; S.publicMode = true; history.replaceState(null, '', '#public'); switchSem(); };
 ACT.goLogin = () => { S.publicMode = false; history.replaceState(null, '', location.pathname); render(); };
 
 /* ---------- الرسم ---------- */
@@ -114,7 +118,7 @@ function draw() {
   if (!S.college) { app.innerHTML = shell(isAdmin() ? viewSetup() : '<div class="card empty">لم يُعدّ المدير النظام بعد.</div>', true); return; }
   let r = ROUTES[S.route] ? S.route : 'dash';
   if (ROUTES[r][2] && !isAdmin()) r = 'dash';
-  const needsDepts = !['sems', 'users', 'depts', 'roomcfg'].includes(r);
+  const needsDepts = !['exams', 'sems', 'users', 'depts', 'roomcfg'].includes(r);
   const body = needsDepts && S.semId && !S.deptsReady ? '<div class="loader">جارٍ تحميل البرامج…</div>' : ROUTES[r][1]();
   app.innerHTML = shell(body, false, r);
   document.title = ROUTES[r][0] + ' • ' + (S.college?.name || 'جدولة القاعات');
@@ -133,7 +137,7 @@ function shell(body, bare = false, route = '') {
     <a class="brand" href="#dash">${LOGO}<div><b>جدولة</b><span>${esc(S.college?.name || 'نظام إدارة القاعات والبرامج')}</span></div></a>
     <div class="spacer"></div>
     ${S.sems.length ? `<label class="sem-pick"><span class="tiny" style="color:#a9cbc4">الفصل</span><select data-on="pickSem" aria-label="الفصل الدراسي">${S.sems.map(s => `<option value="${s.id}"${s.id === S.semId ? ' selected' : ''}>${esc(s.name)}${s.status === 'draft' ? ' (مسودة)' : ''}</option>`).join('')}</select></label>` : ''}
-    <div class="user-chip"><div class="av">${esc((p.name || p.email || '؟').trim().charAt(0))}</div><div><b>${esc(p.name || '')}</b><div class="tiny" style="color:#a9cbc4">${p.role === 'admin' ? 'مدير النظام' : 'قسم ' + esc(deptName(p.dept))}</div></div>
+    <div class="user-chip"><div class="av">${esc((p.name || p.email || '؟').trim().charAt(0))}</div><div><b>${esc(p.name || '')}</b><div class="tiny" style="color:#a9cbc4">${p.role === 'dept' ? 'قسم ' + esc(deptName(p.dept)) : ROLES[p.role] || ''}</div></div>
       <button class="btn sm ghost" style="color:#fff" data-act="logout">خروج</button></div>
   </div></header>
   <div class="layout${bare ? '" style="grid-template-columns:minmax(0,1fr)' : ''}">${nav}<main id="main">${body}</main></div>`;
@@ -151,7 +155,7 @@ function loginView() {
     <section class="auth-art"><div class="brand">${LOGO}<div><b>جدولة</b><span>${esc(S.college?.name || 'نظام إدارة القاعات والبرامج الدراسية')}</span></div></div>
       <div><h1>برنامج الكلية كلّه في شبكة واحدة، بلا تضارب.</h1><p style="margin-top:10px">كل قسم يُدخل برنامجه الأسبوعي، والنظام يمنع حجز القاعة نفسها مرتين، ويمنع تعارض محاضرات الطلاب، وينبّه إلى انشغال المدرّس وسعة القاعة.</p></div>
       ${boardArt()}
-      ${PUB.sems.length ? `<button class="btn" style="align-self:flex-start" data-act="goPublic">عرض الجداول المنشورة للطلاب</button>` : '<span></span>'}
+      ${PUB.sems.length || S.exams?.length ? `<button class="btn" style="align-self:flex-start" data-act="goPublic">عرض الجداول المنشورة للطلاب</button>` : '<span></span>'}
     </section>
     <section class="auth-form"><form class="card" id="loginForm" data-act-submit="login">
       <h2>تسجيل الدخول</h2>
@@ -185,9 +189,9 @@ function publicView() {
   applyPublicWant();
   const sm = sem();
   return `<header class="topbar"><div class="topbar-in"><a class="brand" href="#">${LOGO}<div><b>جدولة</b><span>${esc(S.college?.name || '')}</span></div></a><div class="spacer"></div>
-    ${PUB.sems.length > 1 ? `<label class="sem-pick"><select data-on="pickSem">${opts(PUB.sems, S.semId, s => s.name, s => s.id)}</select></label>` : ''}
+    ${PUB.sems.length > 1 && S.pubTab !== 'exams' ? `<label class="sem-pick"><select data-on="pickSem">${opts(PUB.sems, S.semId, s => s.name, s => s.id)}</select></label>` : ''}
     <button class="btn sm" data-act="goLogin">دخول الموظفين</button></div></header>
-    <div class="layout" style="grid-template-columns:minmax(0,1fr)"><main>${!sm ? '<div class="card empty">لا توجد جداول منشورة حالياً.</div>' : !S.deptsReady ? '<div class="loader">جارٍ التحميل…</div>' : viewTables(true)}</main></div>`;
+    <div class="layout" style="grid-template-columns:minmax(0,1fr)"><main>${S.exams?.length || S.pubTab === 'exams' ? `<div class="seg" style="margin-bottom:14px"><button class="${S.pubTab !== 'exams' ? 'on' : ''}" data-act="pubTab" data-v="week">البرنامج الأسبوعي</button><button class="${S.pubTab === 'exams' ? 'on' : ''}" data-act="pubTab" data-v="exams">الامتحانات</button></div>` : ''}${S.pubTab === 'exams' ? publicExams() : !sm ? '<div class="card empty">لا توجد جداول منشورة حالياً.</div>' : !S.deptsReady ? '<div class="loader">جارٍ التحميل…</div>' : viewTables(true)}</main></div>`;
 }
 
 /* ---------- تفويض الأحداث ---------- */
@@ -201,7 +205,7 @@ document.addEventListener('change', e => { const el = e.target.closest('[data-on
 // قيمة أُعيدت بعد تحديث حي: المتصفح لا يُطلق change وحده عند مغادرة الحقل
 document.addEventListener('focusout', e => { const el = e.target; if (el.dataset?.restored && !el.dataset.stale && el.value !== el.defaultValue) el.dispatchEvent(new Event('change', { bubbles: true })); });
 // محرر المحاضرة: الفحص وزر الحفظ يتحدثان أثناء الكتابة
-document.addEventListener('input', e => { const el = e.target; if (el.dataset?.on === 'ed' && el.tagName === 'INPUT' && el.type !== 'checkbox') ON.ed(el, e); });
+document.addEventListener('input', e => { const el = e.target; if (['ed', 'ex', 'exR'].includes(el.dataset?.on) && el.tagName === 'INPUT' && el.type !== 'checkbox') ON[el.dataset.on](el, e); });
 document.addEventListener('submit', e => {
   const f = e.target; e.preventDefault();
   if (f.id === 'loginForm') return doLogin();

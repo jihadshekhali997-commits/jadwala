@@ -11,6 +11,9 @@ service cloud.firestore {
     function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
     function isActive() { return hasProfile() && profile().active == true; }
     function isAdmin() { return isActive() && profile().role == 'admin'; }
+    // مدير الشؤون العلمية أو مدير النظام
+    function isCoord() { return isActive() && (profile().role == 'admin' || profile().role == 'affairs'); }
+    function exam(eid) { return get(/databases/$(database)/documents/exams/$(eid)).data; }
     function semester(sid) { return get(/databases/$(database)/documents/semesters/$(sid)).data; }
 
     match /users/{uid} {
@@ -26,6 +29,27 @@ service cloud.firestore {
     match /config/{id} {
       allow read: if true;
       allow write: if isAdmin();
+    }
+
+    match /exams/{eid} {
+      allow read: if isActive() || resource.data.published == true;
+      allow write: if isCoord();
+
+      match /depts/{deptId} {
+        // الطلاب يرون البرامج المعتمدة فقط، وبعد نشر الدورة
+        allow read: if isActive() || (resource.data.status == 'approved' && exam(eid).published == true);
+        // رئيس القسم يعدّل برنامجه ما لم يُعتمد، ولا يستطيع اعتماد نفسه
+        allow create, update: if isCoord()
+          || (isActive() && profile().role == 'dept' && profile().dept == deptId
+              && exam(eid).status == 'open'
+              && (resource == null || resource.data.status != 'approved')
+              && request.resource.data.keys().hasOnly(['items', 'status', 'note', 'updatedAt', 'updatedBy'])
+              && (request.resource.data.status in ['draft', 'submitted']
+                  || (resource != null && resource.data.status == 'returned' && request.resource.data.status == 'returned'))
+              && request.resource.data.items is list && request.resource.data.items.size() <= 300
+              && request.resource.data.updatedAt == request.time);
+        allow delete: if isCoord();
+      }
     }
 
     match /semesters/{sid} {

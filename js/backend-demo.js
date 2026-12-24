@@ -2,9 +2,10 @@
 import { DEFAULT_DEPARTMENTS, DEFAULT_YEARS, DEFAULT_BUILDINGS, DEFAULT_DAYS, DEFAULT_SLOTS, defaultRooms, LEGACY_ROWS } from './seed.js';
 import { buildFromRows, rowsFromLegacy } from './logic.js';
 
-const KEY = 'qaat_demo_v1';
+const KEY = 'qaat_demo_v2';
 export const DEMO_USERS = [
   { email: 'admin@demo.edu', pw: 'demo1234', name: 'مدير النظام', role: 'admin', dept: '' },
+  { email: 'affairs@demo.edu', pw: 'demo1234', name: 'مدير الشؤون العلمية', role: 'affairs', dept: '' },
   { email: 'telecom@demo.edu', pw: 'demo1234', name: 'مسؤول قسم الاتصالات', role: 'dept', dept: 'telecom' },
   { email: 'cs@demo.edu', pw: 'demo1234', name: 'مسؤول قسم الحاسوب', role: 'dept', dept: 'cs' }
 ];
@@ -27,12 +28,14 @@ export function createDemoBackend() {
   let st;
   try { st = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { st = null; }
   if (!st) st = initialStore();
-  const subs = { auth: new Set(), config: new Set(), sems: new Set(), depts: new Set() };
+  st.exams ||= {}; st.examDepts ||= {};
+  const subs = { auth: new Set(), config: new Set(), sems: new Set(), depts: new Set(), exams: new Set(), exd: new Set() };
   const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
   const fire = (k, ...a) => queueMicrotask(() => subs[k].forEach(f => f(...a)));
   const me = () => st.session && st.users[st.session] ? { uid: st.session, ...st.users[st.session].profile } : null;
   const isAdmin = () => me()?.role === 'admin' && me()?.active;
-  const notifyAll = () => { fire('config'); fire('sems'); fire('depts'); };
+  const notifyAll = () => { fire('config'); fire('sems'); fire('depts'); fire('exams'); fire('exd'); };
+  const coord = () => ['admin', 'affairs'].includes(me()?.role) && me()?.active;
   window.addEventListener('storage', e => { if (e.key === KEY) { try { st = JSON.parse(e.newValue); notifyAll(); } catch (_) {} } });
   const authUser = () => st.session ? { uid: st.session, email: st.users[st.session].email } : null;
 
@@ -78,6 +81,17 @@ export function createDemoBackend() {
       (st.depts[semId] ||= {})[deptId] = { ...clone(next), updatedAt: Date.now(), updatedBy: who };
       persist(); fire('depts'); return next;
     },
+    watchExams(pub, cb) { const f = () => cb(Object.entries(st.exams).filter(([, e]) => !pub || e.published).map(([id, e]) => ({ id, ...clone(e) }))); subs.exams.add(f); queueMicrotask(f); return () => subs.exams.delete(f); },
+    async listExams() { return Object.entries(st.exams).map(([id, e]) => ({ id, ...clone(e) })); },
+    async saveExam(id, data) { if (!coord()) fail('permission-denied'); const eid = id || ('E' + Date.now().toString(36)); st.exams[eid] = { ...(st.exams[eid] || {}), ...clone(data) }; st.examDepts[eid] ||= {}; persist(); fire('exams'); return eid; },
+    async deleteExam(id) { if (!coord()) fail('permission-denied'); delete st.exams[id]; delete st.examDepts[id]; persist(); fire('exams'); },
+    watchExamDepts(id, pub, cb) { const f = () => cb(clone(Object.fromEntries(Object.entries(st.examDepts[id] || {}).filter(([, d]) => !pub || d.status === 'approved')))); subs.exd.add(f); queueMicrotask(f); return () => subs.exd.delete(f); },
+    async getExamDepts(id) { return clone(st.examDepts[id] || {}); },
+    async updateExamDept(id, deptId, deptIds, mutator, who) {
+      const u = me(); if (!coord() && !(u?.active && u.role === 'dept' && u.dept === deptId && st.exams[id]?.status === 'open')) fail('permission-denied');
+      const next = mutator(clone(st.examDepts[id] || {}), clone(st.exams[id])); st.examDepts[id][deptId] = { ...clone(next), updatedAt: Date.now(), updatedBy: who }; persist(); fire('exd'); return next;
+    },
+    async writeExamDepts(id, map, who) { if (!coord()) fail('permission-denied'); for (const [k, d] of Object.entries(map)) st.examDepts[id][k] = { ...clone(d), updatedAt: Date.now(), updatedBy: who }; persist(); fire('exd'); },
     async writeDepts(semId, map, who) {
       if (!isAdmin()) fail('permission-denied');
       st.depts[semId] ||= {};

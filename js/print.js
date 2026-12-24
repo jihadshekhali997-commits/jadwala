@@ -49,43 +49,47 @@ export function tableHTML(t, { changed } = {}) {
 
 /* ---------- صورة PNG ---------- */
 function roundRect(x, a, b, w, h, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
-export async function exportPng(tables, fileBase) {
+export function exportPng(tables, fileBase) {
   if (!tables.length) { toast('لا توجد محاضرات لعرضها', true); return; }
+  const sm = sem(), cols = sm.slots.map((s, i) => ({ a: 'الفترة ' + (i + 1), b: s.start + '–' + s.end }));
+  return drawGrids(tables.map(t => ({ title: t.title, sub: t.sub, corner: sm.name, head: 'اليوم', cols, rows: daysFor(t.ss).map(d => ({ d, any: t.ss.some(s => s.day === d), cells: sm.slots.map((_, i) => t.ss.filter(s => s.day === d && s.slot <= i && s.slot + (s.len || 1) > i).map(s => { const [a, b] = sesLines(s, t.show), cont = s.slot !== i; return { a: cont ? '↤ ' + s.subject : a, b: cont ? '' : b, color: deptColor(s.deptId), cont }; })) })) })), fileBase);
+}
+/** يرسم أي شبكة: {title, sub, corner, head, cols:[{a,b}], rows:[{d, d2, any, cells:[[{a,b,color,cont}]]}]} */
+export async function drawGrids(tables, fileBase) {
   try { await Promise.all([document.fonts.load('700 20px "IBM Plex Sans Arabic"'), document.fonts.load('700 20px "Noto Kufi Arabic"')]); } catch (e) {}
-  const sm = sem(), NS = sm.slots.length;
-  const W = 1800, pad = 36, dayW = 140, colW = (W - 2 * pad - dayW) / NS, F = '"IBM Plex Sans Arabic", Tahoma, sans-serif', FH = '"Noto Kufi Arabic", Tahoma, sans-serif';
+  const W = 1800, pad = 36, dayW = 140, F = '"IBM Plex Sans Arabic", Tahoma, sans-serif', FH = '"Noto Kufi Arabic", Tahoma, sans-serif';
   const c = document.createElement('canvas'), x = c.getContext('2d');
   const SF = '700 19px ' + F, RF = '500 15px ' + F, LH = 26;
   const wrap = (t, font, mw) => { x.font = font; const out = []; let cur = ''; for (const w of String(t).split(' ')) { const tt = cur ? cur + ' ' + w : w; if (cur && x.measureText(tt).width > mw) { out.push(cur); cur = w; } else cur = tt; } if (cur) out.push(cur); return out; };
   const blocks = tables.map(t => {
-    const rows = daysFor(t.ss).map(d => {
-      const any = t.ss.some(s => s.day === d);
-      const cells = sm.slots.map((_, i) => t.ss.filter(s => s.day === d && s.slot <= i && s.slot + (s.len || 1) > i).map(s => { const [a, b] = sesLines(s, t.show); const cont = s.slot !== i; return { a: wrap(cont ? '↤ ' + s.subject : a, SF, colW - 34), b: cont ? [] : wrap(b, RF, colW - 34), color: deptColor(s.deptId), cont }; }));
+    const colW = (W - 2 * pad - dayW) / t.cols.length;
+    const rows = t.rows.map(({ d, d2, any, cells: raw }) => {
+      const cells = raw.map(l => l.map(s => ({ ...s, a: wrap(s.a, SF, colW - 34), b: s.b ? wrap(s.b, RF, colW - 34) : [] })));
       const h = any ? Math.max(80, ...cells.map(cl => cl.reduce((acc, it) => acc + it.a.length * LH + it.b.length * 22 + 18 + 8, 0) + 10)) : 46;
-      return { d, any, cells, h };
+      return { d, d2, any, cells, h };
     });
-    return { t, rows, h: 74 + (t.sub ? 40 : 0) + 52 + rows.reduce((a, r) => a + r.h, 0) + 34 };
+    return { t, colW, rows, h: 74 + (t.sub ? 40 : 0) + 52 + rows.reduce((a, r) => a + r.h, 0) + 34 };
   });
   c.width = W; c.height = pad + blocks.reduce((a, b) => a + b.h, 0) + 40;
   x.fillStyle = '#fff'; x.fillRect(0, 0, W, c.height); x.direction = 'rtl'; x.textBaseline = 'top';
-  const colR = i => i === 0 ? W - pad : W - pad - dayW - (i - 1) * colW;
   let y = pad;
   for (const b of blocks) {
+    const colW = b.colW, colR = i => i === 0 ? W - pad : W - pad - dayW - (i - 1) * colW;
     x.fillStyle = '#083a33'; roundRect(x, pad, y, W - 2 * pad, 74, 14); x.fill();
     x.fillStyle = '#fff'; x.font = '700 30px ' + FH; x.textAlign = 'right'; x.fillText(b.t.title, W - pad - 24, y + 16);
-    x.fillStyle = '#a9cbc4'; x.font = '500 16px ' + F; x.textAlign = 'left'; x.fillText(sm.name, pad + 24, y + 28);
+    x.fillStyle = '#a9cbc4'; x.font = '500 16px ' + F; x.textAlign = 'left'; x.fillText(b.t.corner, pad + 24, y + 28);
     y += 74;
     if (b.t.sub) { x.fillStyle = '#5d6e69'; x.font = '500 17px ' + F; x.textAlign = 'right'; x.fillText(b.t.sub, W - pad - 16, y + 10); y += 40; }
     const top = y;
     x.fillStyle = '#e3f1ee'; x.fillRect(pad, y, W - 2 * pad, 52);
     x.fillStyle = '#083a33'; x.textAlign = 'center';
-    x.font = '700 18px ' + F; x.fillText('اليوم', colR(0) - dayW / 2, y + 15);
-    sm.slots.forEach((sl, i) => { x.font = '700 18px ' + F; x.fillText('الفترة ' + (i + 1), colR(i + 1) - colW / 2, y + 6); x.font = '500 14px ' + F; x.fillStyle = '#5d6e69'; x.direction = 'ltr'; x.fillText(sl.start + '–' + sl.end, colR(i + 1) - colW / 2, y + 29); x.direction = 'rtl'; x.fillStyle = '#083a33'; });
+    x.font = '700 18px ' + F; x.fillText(b.t.head, colR(0) - dayW / 2, y + 15);
+    b.t.cols.forEach((sl, i) => { x.font = '700 18px ' + F; x.fillText(sl.a, colR(i + 1) - colW / 2, y + (sl.b ? 6 : 15)); x.font = '500 14px ' + F; x.fillStyle = '#5d6e69'; x.direction = 'ltr'; x.fillText(sl.b, colR(i + 1) - colW / 2, y + 29); x.direction = 'rtl'; x.fillStyle = '#083a33'; });
     y += 52;
     for (const r of b.rows) {
       x.fillStyle = r.any ? '#fff' : '#f6f8f7'; x.fillRect(pad, y, W - 2 * pad, r.h);
       x.fillStyle = '#e3f1ee'; x.fillRect(W - pad - dayW, y, dayW, r.h);
-      x.fillStyle = '#083a33'; x.font = '700 21px ' + FH; x.textAlign = 'center'; x.fillText(r.d, W - pad - dayW / 2, y + r.h / 2 - 14);
+      x.fillStyle = '#083a33'; x.font = '700 21px ' + FH; x.textAlign = 'center'; x.fillText(r.d, W - pad - dayW / 2, y + r.h / 2 - (r.d2 ? 26 : 14)); if (r.d2) { x.font = '500 16px ' + F; x.fillStyle = '#5d6e69'; x.direction = 'ltr'; x.fillText(r.d2, W - pad - dayW / 2, y + r.h / 2 + 8); x.direction = 'rtl'; }
       if (!r.any) { x.fillStyle = '#93a39f'; x.font = '500 16px ' + F; x.fillText('لا دوام', pad + (W - 2 * pad - dayW) / 2, y + r.h / 2 - 11); }
       else r.cells.forEach((items, i) => {
         let yy = y + 8; const right = colR(i + 1) - 7, w = colW - 14;
@@ -102,7 +106,7 @@ export async function exportPng(tables, fileBase) {
       y += r.h;
     }
     x.strokeStyle = '#c9d4d0'; x.lineWidth = 1.5; x.strokeRect(pad, top, W - 2 * pad, y - top);
-    for (let i = 1; i <= sm.slots.length; i++) { x.beginPath(); x.moveTo(colR(i), top); x.lineTo(colR(i), y); x.stroke(); }
+    for (let i = 1; i <= b.t.cols.length; i++) { x.beginPath(); x.moveTo(colR(i), top); x.lineTo(colR(i), y); x.stroke(); }
     let yy = top + 52; for (const r of b.rows) { x.beginPath(); x.moveTo(pad, yy); x.lineTo(W - pad, yy); x.stroke(); yy += r.h; }
     y += 34;
   }
@@ -115,16 +119,19 @@ export async function exportPng(tables, fileBase) {
 export function exportPrint(tables, fileBase) {
   if (!tables.length) { toast('لا توجد محاضرات لعرضها', true); return; }
   const sm = sem();
-  const css = `body{font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;margin:24px;color:#13221f}.sheet{page-break-after:always;margin-bottom:28px}.sheet:last-child{page-break-after:auto}h1{font-family:'Noto Kufi Arabic',Tahoma,sans-serif;font-size:22px;margin:0;color:#083a33}.sub{color:#5d6e69;font-size:13px;margin:4px 0 10px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #9fb1ac;padding:5px;vertical-align:top;font-size:12px}thead th{background:#e3f1ee}thead small{display:block;color:#5d6e69;font-weight:400}tbody th{background:#f3f6f4;width:80px}.it{border-right:4px solid #127566;background:#f4f7f6;border-radius:4px;padding:3px 6px;margin-bottom:3px}.it b{display:block}.it span{color:#5d6e69;font-size:11px}.off{color:#93a39f;text-align:center;background:#f6f8f7}.bar{margin-bottom:16px}.bar button{font:inherit;font-weight:700;padding:8px 18px;border-radius:10px;border:0;background:#0d5249;color:#fff;cursor:pointer}@media print{.bar{display:none}body{margin:0}@page{size:A4 landscape;margin:9mm}}`;
   const body = tables.map(t => `<div class="sheet"><h1>${esc(t.title)}</h1><div class="sub">${esc(sm.name)}${t.sub ? ' • ' + esc(t.sub) : ''}</div><table><thead><tr><th style="width:80px">اليوم</th>${sm.slots.map((s, i) => `<th>الفترة ${i + 1}<small dir="ltr">${esc(s.start)}–${esc(s.end)}</small></th>`).join('')}</tr></thead><tbody>${daysFor(t.ss).map(d => `<tr><th>${d}</th>${t.ss.some(s => s.day === d) ? sm.slots.map((_, i) => `<td>${t.ss.filter(s => s.day === d && s.slot <= i && s.slot + (s.len || 1) > i).map(s => { const [a, b] = sesLines(s, t.show); return s.slot === i ? `<div class="it" style="border-right-color:${deptColor(s.deptId)}"><b>${esc(a)}</b><span>${esc(b)}</span></div>` : `<div class="it" style="opacity:.5"><span>↤ ${esc(s.subject)}</span></div>`; }).join('')}</td>`).join('') : `<td colspan="${sm.slots.length}" class="off">لا دوام</td>`}</tr>`).join('')}</tbody></table></div>`).join('');
-  const lt = '<', html = `${lt}!DOCTYPE html>${lt}html lang="ar" dir="rtl">${lt}head>${lt}meta charset="UTF-8">${lt}title>${esc(tables[0].title)}${lt}/title>${lt}link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;700&family=Noto+Kufi+Arabic:wght@700&display=swap" rel="stylesheet">${lt}style>${css}${lt}/style>${lt}/head>${lt}body>${lt}div class="bar">${lt}button onclick="window.print()">طباعة${lt}/button>${lt}/div>${body}${lt}/body>${lt}/html>`;
+  printDoc(tables[0].title, body, fileBase);
+}
+export function printDoc(title, body, fileBase) {
+  const css = `body{font-family:'IBM Plex Sans Arabic',Tahoma,sans-serif;margin:24px;color:#13221f}.sheet{page-break-after:always;margin-bottom:28px}.sheet:last-child{page-break-after:auto}h1{font-family:'Noto Kufi Arabic',Tahoma,sans-serif;font-size:22px;margin:0;color:#083a33}.sub{color:#5d6e69;font-size:13px;margin:4px 0 10px}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #9fb1ac;padding:5px;vertical-align:top;font-size:12px}thead{display:table-header-group}tr{break-inside:avoid}thead th{background:#e3f1ee}thead small{display:block;color:#5d6e69;font-weight:400}tbody th{background:#f3f6f4;width:80px}.it{border-right:4px solid #127566;background:#f4f7f6;border-radius:4px;padding:3px 6px;margin-bottom:3px}.it b{display:block}.it span{color:#5d6e69;font-size:11px}.off{color:#93a39f;text-align:center;background:#f6f8f7}.bar{margin-bottom:16px}.bar button{font:inherit;font-weight:700;padding:8px 18px;border-radius:10px;border:0;background:#0d5249;color:#fff;cursor:pointer}@media print{.bar{display:none}body{margin:0}@page{size:A4 landscape;margin:9mm}}`;
+  const lt = '<', html = `${lt}!DOCTYPE html>${lt}html lang="ar" dir="rtl">${lt}head>${lt}meta charset="UTF-8">${lt}title>${esc(title)}${lt}/title>${lt}link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;700&family=Noto+Kufi+Arabic:wght@700&display=swap" rel="stylesheet">${lt}style>${css}${lt}/style>${lt}/head>${lt}body>${lt}div class="bar">${lt}button onclick="window.print()">طباعة${lt}/button>${lt}/div>${body}${lt}/body>${lt}/html>`;
   saveFile(fileBase + '_للطباعة.html', html);
 }
 
 /* ---------- Excel ---------- */
-function sheet(aoa, widths) { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = widths.map(w => ({ wch: w })); return ws; }
-function newBook() { const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; return wb; }
-const xlsxReady = () => { if (!window.XLSX) { toast('مكتبة Excel لم تُحمَّل بعد، أعد المحاولة بعد لحظات', true); return false; } return true; };
+export function sheet(aoa, widths) { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = widths.map(w => ({ wch: w })); return ws; }
+export function newBook() { const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; return wb; }
+export const xlsxReady = () => { if (!window.XLSX) { toast('مكتبة Excel لم تُحمَّل بعد، أعد المحاولة بعد لحظات', true); return false; } return true; };
 export function exportTablesXlsx(tables, fileBase) {
   if (!xlsxReady() || !tables.length) return;
   const sm = sem(), wb = newBook();

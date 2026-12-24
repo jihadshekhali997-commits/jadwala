@@ -1,11 +1,11 @@
 // صفحات الإدارة: الفصول، المستخدمون، الأقسام، القاعات، الاستيراد والتصدير، الإعداد الأول
-import { S, ACT, ON, $, esc, sem, isAdmin, depts, years, deptName, roomGroups, buildingName, floorName, STATUS, toast, openOverlay, closeOverlay, confirmBox, run, opts, copyText, myName, saveFile, loadDepts, roomName } from './core.js';
+import { S, ACT, ON, $, esc, sem, isAdmin, depts, years, deptName, roomGroups, buildingName, floorName, STATUS, toast, openOverlay, closeOverlay, confirmBox, run, opts, copyText, myName, saveFile, loadDepts, roomName, ROLES } from './core.js';
 import { buildFromRows, rowsFromLegacy, rowsFromSheet, flatten, uid, orphans } from './logic.js';
 import { DEFAULT_DEPARTMENTS, DEFAULT_YEARS, DEFAULT_BUILDINGS, DEFAULT_DAYS, DEFAULT_SLOTS, defaultRooms, LEGACY_ROWS, LEGACY_LABEL } from './seed.js';
 import { exportSemesterXlsx } from './print.js';
 
 const rerender = () => window.__render();
-const ALL_DAYS = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
+export const ALL_DAYS = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
 
 /* =================== الإعداد الأول =================== */
 export function viewSetup() {
@@ -67,7 +67,7 @@ function semForm(s, isNew) {
         <small>تغيير عدد الفترات لا يحذف المحاضرات، لكن المحاضرات التي تقع خارج الدوام تظهر في لوحة المتابعة حتى تنقلها.</small></div>
     </div><div class="drawer-f"><button class="btn primary" data-act="sfSave" data-id="${isNew ? '' : s.id}">${isNew ? 'إنشاء الفصل' : 'حفظ'}</button></div></aside>`);
 }
-const slotRow = (x, i) => `<div class="row sfSlot"><b style="width:70px">الفترة ${i + 1}</b><input class="in" type="time" value="${esc(x.start)}" style="max-width:140px"><span>إلى</span><input class="in" type="time" value="${esc(x.end)}" style="max-width:140px"></div>`;
+export const slotRow = (x, i) => `<div class="row sfSlot"><b style="width:70px">الفترة ${i + 1}</b><input class="in" type="time" value="${esc(x.start)}" style="max-width:140px"><span>إلى</span><input class="in" type="time" value="${esc(x.end)}" style="max-width:140px"></div>`;
 ACT.semNew = () => semForm({}, true);
 ACT.semEdit = el => semForm(S.sems.find(s => s.id === el.dataset.id), false);
 ACT.sfDay = el => el.classList.toggle('on');
@@ -116,9 +116,9 @@ let USERS = null;
 export function viewUsers() {
   if (!USERS) { S.backend.listUsers().then(u => { USERS = u; rerender(); }).catch(e => { USERS = []; toast(S.errText(e), true); rerender(); }); return '<div class="loader">جارٍ تحميل المستخدمين…</div>'; }
   const list = [...USERS].sort((a, b) => (a.role === 'admin' ? 0 : 1) - (b.role === 'admin' ? 0 : 1) || (a.dept || '').localeCompare(b.dept || ''));
-  return `<div class="page-head"><div><h1>المستخدمون</h1><p>حساب لكل قسم يُدخل برنامجه، وحسابات للمديرين.</p></div><button class="btn primary" data-act="userNew">+ مستخدم جديد</button></div>
+  return `<div class="page-head"><div><h1>المستخدمون</h1><p>حساب لرئيس كل قسم، وحساب لمدير الشؤون العلمية، وحسابات للمديرين.</p></div><button class="btn primary" data-act="userNew">+ مستخدم جديد</button></div>
     <div class="card"><div class="scroll"><table class="data"><thead><tr><th>الاسم</th><th>البريد</th><th>الدور</th><th>القسم</th><th>الحالة</th><th></th></tr></thead><tbody>
-    ${list.map(u => `<tr><td><b>${esc(u.name || '—')}</b></td><td class="small" dir="ltr" style="text-align:right">${esc(u.email || '')}</td><td>${u.role === 'admin' ? '<span class="pill brand">مدير</span>' : '<span class="pill">مسؤول قسم</span>'}</td><td>${u.role === 'dept' ? esc(deptName(u.dept)) : '—'}</td><td>${u.active ? '<span class="pill ok">مفعّل</span>' : '<span class="pill danger">موقوف</span>'}</td>
+    ${list.map(u => `<tr><td><b>${esc(u.name || '—')}</b></td><td class="small" dir="ltr" style="text-align:right">${esc(u.email || '')}</td><td><span class="pill ${u.role === 'dept' ? '' : 'brand'}">${ROLES[u.role] || '—'}</span></td><td>${u.role === 'dept' ? esc(deptName(u.dept)) : '—'}</td><td>${u.active ? '<span class="pill ok">مفعّل</span>' : '<span class="pill danger">موقوف</span>'}</td>
       <td class="row end">${u.uid === S.authUser.uid ? '<span class="small muted">أنت</span>' : `<button class="btn sm" data-act="userEdit" data-id="${u.uid}">تعديل</button><button class="btn sm ${u.active ? 'danger' : ''}" data-act="userToggle" data-id="${u.uid}">${u.active ? 'إيقاف' : 'تفعيل'}</button>`}${S.backend.mode === 'firebase' ? `<button class="btn sm ghost" data-act="userReset" data-email="${esc(u.email)}">إرسال رابط كلمة مرور</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div></div>
     <p class="small muted" style="margin-top:10px">إيقاف الحساب يمنعه فوراً من قراءة البيانات وتعديلها. لحذف الحساب نهائياً من Firebase استخدم لوحة Firebase > Authentication.</p>`;
@@ -130,7 +130,7 @@ function userForm(u) {
     <label class="field"><span>الاسم</span><input class="in" id="ufName" value="${esc(u.name || '')}" placeholder="مثال: أ. ريم — قسم الاتصالات" autofocus></label>
     ${isNew ? `<label class="field"><span>البريد الإلكتروني</span><input class="in" id="ufEmail" type="email" dir="ltr" placeholder="telecom@college.edu"></label>
     <label class="field"><span>كلمة المرور الأولى</span><input class="in" id="ufPw" dir="ltr" value="${pw}"><small>أرسلها للمستخدم، ويستطيع تغييرها لاحقاً من "نسيت كلمة المرور".</small></label>` : `<p class="small muted" dir="ltr" style="text-align:right">${esc(u.email)}</p>`}
-    <label class="field"><span>الدور</span><select class="in" id="ufRole"><option value="dept"${u.role === 'dept' ? ' selected' : ''}>مسؤول قسم (يعدّل برنامج قسمه فقط)</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>مدير (كل الصلاحيات)</option></select></label>
+    <label class="field"><span>الدور</span><select class="in" id="ufRole"><option value="dept"${u.role === 'dept' ? ' selected' : ''}>رئيس قسم (يعدّل برنامج قسمه وامتحاناته فقط)</option><option value="affairs"${u.role === 'affairs' ? ' selected' : ''}>مدير الشؤون العلمية (ينسّق الامتحانات ويعتمدها، ويرى كل البرامج)</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>مدير (كل الصلاحيات)</option></select></label>
     <label class="field"><span>القسم</span><select class="in" id="ufDept">${opts(depts(), u.dept, d => d.name, d => d.id)}</select></label>
     </div><div class="drawer-f"><button class="btn primary" data-act="ufSave" data-id="${isNew ? '' : u.uid}">${isNew ? 'إنشاء الحساب' : 'حفظ'}</button></div></aside>`);
 }
@@ -167,7 +167,10 @@ export function viewDepts() {
 const saveCol = (patch, msg = 'تم الحفظ') => run(() => S.backend.saveCollege({ ...S.college, ...patch }), msg);
 ON.colName = el => saveCol({ name: el.value.trim() || S.college.name });
 /** يحسب استخدام شيء ما في كل الفصول، لا في الفصل المعروض فقط */
-async function usedIn(test) { const out = []; for (const s of S.sems) { const n = flatten(await loadDepts(s.id)).filter(test).length; if (n) out.push(`${s.name} (${n})`); } return out; }
+async function examsData() { try { return await Promise.all((await S.backend.listExams()).map(async e => ({ e, d: await S.backend.getExamDepts(e.id) }))); } catch (x) { if (x?.code === 'permission-denied') return []; throw x; } }
+async function usedIn(test) { const out = [];
+  // الامتحانات: كل قاعة في الامتحان تُعامل كمحاضرة عند الفحص
+  for (const { e, d } of await examsData()) { const n = Object.entries(d).flatMap(([deptId, x]) => (x.items || []).filter(i => (i.rooms.length ? i.rooms : [{ id: '' }]).some(r => test({ year: i.year, deptId, room: r.id })))).length; if (n) out.push(`${e.name} (${n})`); } for (const s of S.sems) { const n = flatten(await loadDepts(s.id)).filter(test).length; if (n) out.push(`${s.name} (${n})`); } return out; }
 ON.colYears = el => run(async () => {
   const old = S.college.years, ys = [...new Set(el.value.split(/[،,]/).map(x => x.trim()).filter(Boolean))];
   if (!ys.length || ys.join() === old.join()) { rerender(); return; }
@@ -182,6 +185,10 @@ ON.colYears = el => run(async () => {
       map[id] = { sessions: (d.sessions || []).map(s => ({ ...s, year: ren[s.year] || s.year })), cohorts: Object.fromEntries(Object.entries(d.cohorts || {}).map(([y, c]) => [ren[y] || y, c])) };
     }
     if (Object.keys(map).length) await S.backend.writeDepts(sm.id, map, myName());
+  }
+  if (Object.keys(ren).length) for (const { e, d } of await examsData()) {
+    const map = {}; for (const [id, x] of Object.entries(d)) if (x.items.some(i => ren[i.year])) map[id] = { ...x, items: x.items.map(i => ({ ...i, year: ren[i.year] || i.year })) };
+    if (Object.keys(map).length) await S.backend.writeExamDepts(e.id, map, myName());
   }
   await S.backend.saveCollege({ ...S.college, years: ys });
 }, 'تم حفظ السنوات');

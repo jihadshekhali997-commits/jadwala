@@ -18,6 +18,9 @@ export { esc };
 /* ---------- مساعدات البيانات ---------- */
 /** قراءة برامج فصل مرة واحدة */
 export const loadDepts = sid => S.backend.getDepts(sid);
+/** كل من ليس مسؤول قسم يتصفح برامج كل الأقسام */
+export const seesAll = () => !!S.profile && S.profile.role !== 'dept';
+export const ROLES = { admin: 'مدير النظام', affairs: 'مدير الشؤون العلمية', dept: 'رئيس قسم' };
 export const isAdmin = () => S.profile?.role === 'admin';
 export const sem = () => S.sems.find(s => s.id === S.semId) || null;
 export const depts = () => S.college?.departments || [];
@@ -105,6 +108,7 @@ export async function copyText(t, msg = 'تم النسخ') {
 }
 export const opts = (arr, v, label = x => x, val = x => x) => arr.map(x => `<option value="${esc(val(x))}"${String(val(x)) === String(v) ? ' selected' : ''}>${esc(label(x))}</option>`).join('');
 export const ICON = {
+  exams: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12l2 2 4-4M9 18h6"/></svg>',
   dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   program: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 4v17M3 14h18"/></svg>',
   cohorts: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16 14.6c2.6.1 4.6 1.8 5.4 4.9"/></svg>',

@@ -1,24 +1,25 @@
 // صفحات العمل: لوحة المتابعة، برنامج القسم، الدفعات، إشغال القاعات، الجداول
-import { S, ACT, ON, $, esc, sem, isAdmin, depts, years, deptName, deptFull, ltr, deptColor, roomById, roomName, roomGroups, buildingName, slotLabel, slotTime, canEditDept, STATUS, toast, openOverlay, closeOverlay, confirmBox, run, opts, fmtTime, copyText, myName } from './core.js';
+import { S, ACT, ON, $, esc, sem, isAdmin, seesAll, depts, years, deptName, deptFull, ltr, deptColor, roomById, roomName, roomGroups, buildingName, slotLabel, slotTime, canEditDept, STATUS, toast, openOverlay, closeOverlay, confirmBox, run, opts, fmtTime, copyText, myName } from './core.js';
 import { checkSession, allConflicts, flatten, suggestRooms, splitCohort, suggestGroupCount, groupLabel, sessionSize, cohortOf, autoArrange, uid, covers, orphans } from './logic.js';
 import { buildTables, tableHTML, exportPng, exportPrint, exportTablesXlsx } from './print.js';
 
 export const rerender = () => window.__render();
 const deptIds = () => depts().map(d => d.id);
-const curDept = () => { if (!isAdmin()) return S.profile?.dept; if (!S.ui.deptId || !deptIds().includes(S.ui.deptId)) S.ui.deptId = deptIds()[0]; return S.ui.deptId; };
+const curDept = () => { if (!seesAll()) return S.profile?.dept; if (!S.ui.deptId || !deptIds().includes(S.ui.deptId)) S.ui.deptId = deptIds()[0]; return S.ui.deptId; };
 const deptData = id => S.depts[id] || { sessions: [], cohorts: {} };
 const semBanner = deptId => {
   const sm = sem(); if (!sm) return '';
   if (canEditDept(deptId)) return sm.status === 'open' ? '' : `<div class="alert info">الفصل في حالة "${STATUS[sm.status]?.[0]}". أنت مدير، فتستطيع التعديل.</div>`;
+  if (seesAll()) return '<div class="alert info">حسابك يعرض البرامج الأسبوعية دون تعديلها.</div>';
   return `<div class="alert warn">${sm.status === 'locked' ? 'الفصل مقفل للتعديل. تواصل مع المدير إذا احتجت تغييراً.' : 'لم يفتح المدير هذا الفصل لتعديل الأقسام بعد.'}</div>`;
 };
-const deptSelect = (on = 'pickDept') => isAdmin() ? `<label class="field"><span>القسم</span><select class="in" data-on="${on}">${opts(depts(), curDept(), d => d.name, d => d.id)}</select></label>` : '';
+const deptSelect = (on = 'pickDept') => seesAll() ? `<label class="field"><span>القسم</span><select class="in" data-on="${on}">${opts(depts(), curDept(), d => d.name, d => d.id)}</select></label>` : '';
 
 /* =================== لوحة المتابعة =================== */
 export function viewDash() {
   const sm = sem(); if (!sm) return noSem();
   const C = allConflicts(S.depts, S.rooms), all = flatten(S.depts);
-  const mine = isAdmin() ? null : S.profile.dept;
+  const mine = seesAll() ? null : S.profile.dept;
   const scope = mine ? all.filter(s => s.deptId === mine) : all;
   const ids = new Set(scope.map(s => s.id));
   const cnt = arr => arr.filter(([a, b]) => ids.has(a.id) || ids.has(b.id)).length;

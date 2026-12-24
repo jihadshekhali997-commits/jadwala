@@ -4,6 +4,8 @@
 //   config/college , config/rooms     إعدادات الكلية والقاعات
 //   semesters/{sid}                   الفصل
 //   semesters/{sid}/depts/{deptId}    برنامج كل قسم في مستند واحد
+//   exams/{eid}                       الدورة الامتحانية
+//   exams/{eid}/depts/{deptId}        امتحانات كل قسم وحالة اعتمادها
 import { initializeApp, deleteApp } from './vendor/firebase-app.js';
 import * as A from './vendor/firebase-auth.js';
 import * as F from './vendor/firebase-firestore.js';
@@ -26,6 +28,13 @@ function cleanDept(d = {}) {
     }]))
   };
 }
+const EX_ST = ['draft', 'submitted', 'approved', 'returned'];
+function cleanExamDept(d = {}) {
+  return { ...d, status: EX_ST.includes(d.status) ? d.status : 'draft', note: String(d.note ?? ''), items: (Array.isArray(d.items) ? d.items : []).map(i => ({
+    id: plain(i?.id), subject: String(i?.subject ?? ''), year: String(i?.year ?? ''), note: String(i?.note ?? ''), students: Math.max(0, int(i?.students)), carry: Math.max(0, int(i?.carry)), carryOnly: !!i?.carryOnly, mixed: !!i?.mixed,
+    date: /^\d{4}-\d\d-\d\d$/.test(i?.date) ? i.date : '', slot: i?.slot == null ? null : Math.max(0, int(i.slot)),
+    rooms: (Array.isArray(i?.rooms) ? i.rooms : []).map(r => ({ id: String(r?.id ?? ''), seats: Math.max(0, int(r?.seats)), proctor: String(r?.proctor ?? '') })) })) };
+}
 const noUndef = x => JSON.parse(JSON.stringify(x)); // Firestore يرفض القيم undefined
 
 export function createFirebaseBackend(config, { emulator } = {}) {
@@ -39,6 +48,9 @@ export function createFirebaseBackend(config, { emulator } = {}) {
   const collegeRef = F.doc(db, 'config', 'college'), roomsRef = F.doc(db, 'config', 'rooms');
   const semRef = sid => F.doc(db, 'semesters', sid);
   const deptRef = (sid, did) => F.doc(db, 'semesters', sid, 'depts', did);
+  const examRef = id => F.doc(db, 'exams', id), exDeptRef = (id, did) => F.doc(db, 'exams', id, 'depts', did);
+  const exDeptDoc = (d, who) => ({ items: noUndef(d.items || []), status: d.status || 'draft', note: String(d.note || ''), updatedAt: F.serverTimestamp(), updatedBy: String(who || '') });
+  const exMap = l => Object.fromEntries(l.map(({ id, ...d }) => [id, cleanExamDept(d)]));
   const deptDoc = (d, who) => ({ sessions: noUndef(d.sessions || []), cohorts: noUndef(d.cohorts || {}), updatedAt: F.serverTimestamp(), updatedBy: String(who || '') });
 
   // نتيجة "فارغة" من النسخة المحلية وقت انقطاع الإنترنت ليست فراغاً حقيقياً: ننتظر جواب الخادم
@@ -116,6 +128,23 @@ export function createFirebaseBackend(config, { emulator } = {}) {
         return next;
       });
     },
+    /* ---- الامتحانات: الطلاب يقرؤون المنشور والمعتمد فقط ---- */
+    watchExams: (pub, cb, onErr) => watchList(pub ? F.query(F.collection(db, 'exams'), F.where('published', '==', true)) : F.collection(db, 'exams'), cb, onErr),
+    async listExams() { const s = await F.getDocs(F.collection(db, 'exams')); return s.docs.map(d => ({ id: d.id, ...d.data() })); },
+    async saveExam(id, data) { const ref = id ? examRef(id) : F.doc(F.collection(db, 'exams')); await F.setDoc(ref, noUndef(data), { merge: true }); return ref.id; },
+    async deleteExam(id) { const ds = await F.getDocs(F.collection(db, 'exams', id, 'depts')), b = F.writeBatch(db); ds.docs.forEach(d => b.delete(d.ref)); b.delete(examRef(id)); await b.commit(); },
+    watchExamDepts(id, pub, cb, onErr) { const c = F.collection(db, 'exams', id, 'depts'); return watchList(pub ? F.query(c, F.where('status', '==', 'approved')) : c, l => cb(exMap(l)), onErr); },
+    async getExamDepts(id) { const s = await F.getDocsFromServer(F.collection(db, 'exams', id, 'depts')); return exMap(s.docs.map(d => ({ id: d.id, ...d.data() }))); },
+    updateExamDept(id, deptId, deptIds, mutator, who) {
+      const ids = [...new Set([...deptIds, deptId])];
+      return F.runTransaction(db, async tx => {
+        const [ex, ...sns] = await Promise.all([tx.get(examRef(id)), ...ids.map(i => tx.get(exDeptRef(id, i)))]);
+        if (!ex.exists()) throw new Error('هذه الدورة لم تعد موجودة.');
+        const fresh = {}; sns.forEach((s, i) => { if (s.exists()) fresh[ids[i]] = cleanExamDept(s.data()); });
+        const next = mutator(fresh, ex.data()); tx.set(exDeptRef(id, deptId), exDeptDoc(next, who)); return next;
+      });
+    },
+    async writeExamDepts(id, map, who) { const b = F.writeBatch(db); for (const [k, d] of Object.entries(map)) b.set(exDeptRef(id, k), exDeptDoc(d, who)); await b.commit(); },
     async writeDepts(sid, map, who) { const b = F.writeBatch(db); for (const [id, d] of Object.entries(map)) b.set(deptRef(sid, id), deptDoc(d, who)); await b.commit(); }
   };
 }
