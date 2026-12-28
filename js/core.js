@@ -21,6 +21,9 @@ export const loadDepts = sid => S.backend.getDepts(sid);
 /** كل من ليس مسؤول قسم يتصفح برامج كل الأقسام */
 export const seesAll = () => !!S.profile && S.profile.role !== 'dept';
 export const ROLES = { admin: 'مدير النظام', affairs: 'مدير الشؤون العلمية', dept: 'رئيس قسم' };
+/** النائب يحمل دور القسم نفسه في قواعد الحماية، ويتميّز باللقب فقط، فصلاحياته مطابقة دائماً لرئيس القسم */
+export const isDeputy = u => u?.role === 'dept' && u.title === 'deputy';
+export const roleName = u => isDeputy(u) ? 'نائب رئيس قسم' : ROLES[u?.role] || '';
 export const isAdmin = () => S.profile?.role === 'admin';
 export const sem = () => S.sems.find(s => s.id === S.semId) || null;
 export const depts = () => S.college?.departments || [];
@@ -42,7 +45,7 @@ export function canEditDept(deptId) {
   if (isAdmin()) return true;
   return S.profile.role === 'dept' && S.profile.dept === deptId && sem().status === 'open';
 }
-export const myName = () => S.profile?.name || S.authUser?.email || '';
+export const myName = () => (S.profile?.name || S.authUser?.email || '') + (isDeputy(S.profile) ? ' (نائب)' : '');
 
 /** مجموعات القاعات حسب البناء والطابق */
 export function roomGroups() {

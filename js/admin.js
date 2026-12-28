@@ -1,5 +1,5 @@
 // صفحات الإدارة: الفصول، المستخدمون، الأقسام، القاعات، الاستيراد والتصدير، الإعداد الأول
-import { S, ACT, ON, $, esc, sem, isAdmin, depts, years, deptName, roomGroups, buildingName, floorName, STATUS, toast, openOverlay, closeOverlay, confirmBox, run, opts, copyText, myName, saveFile, loadDepts, roomName, ROLES } from './core.js';
+import { S, ACT, ON, $, esc, sem, isAdmin, depts, years, deptName, roomGroups, buildingName, floorName, STATUS, toast, openOverlay, closeOverlay, confirmBox, run, opts, copyText, myName, saveFile, loadDepts, roomName, roleName, isDeputy } from './core.js';
 import { buildFromRows, rowsFromLegacy, rowsFromSheet, flatten, uid, orphans } from './logic.js';
 import { DEFAULT_DEPARTMENTS, DEFAULT_YEARS, DEFAULT_BUILDINGS, DEFAULT_DAYS, DEFAULT_SLOTS, defaultRooms, LEGACY_ROWS, LEGACY_LABEL } from './seed.js';
 import { exportSemesterXlsx } from './print.js';
@@ -116,9 +116,9 @@ let USERS = null;
 export function viewUsers() {
   if (!USERS) { S.backend.listUsers().then(u => { USERS = u; rerender(); }).catch(e => { USERS = []; toast(S.errText(e), true); rerender(); }); return '<div class="loader">جارٍ تحميل المستخدمين…</div>'; }
   const list = [...USERS].sort((a, b) => (a.role === 'admin' ? 0 : 1) - (b.role === 'admin' ? 0 : 1) || (a.dept || '').localeCompare(b.dept || ''));
-  return `<div class="page-head"><div><h1>المستخدمون</h1><p>حساب لرئيس كل قسم، وحساب لمدير الشؤون العلمية، وحسابات للمديرين.</p></div><button class="btn primary" data-act="userNew">+ مستخدم جديد</button></div>
+  return `<div class="page-head"><div><h1>المستخدمون</h1><p>حساب لرئيس كل قسم ونائبه، وحساب لمدير الشؤون العلمية، وحسابات للمديرين.</p></div><button class="btn primary" data-act="userNew">+ مستخدم جديد</button></div>
     <div class="card"><div class="scroll"><table class="data"><thead><tr><th>الاسم</th><th>البريد</th><th>الدور</th><th>القسم</th><th>الحالة</th><th></th></tr></thead><tbody>
-    ${list.map(u => `<tr><td><b>${esc(u.name || '—')}</b></td><td class="small" dir="ltr" style="text-align:right">${esc(u.email || '')}</td><td><span class="pill ${u.role === 'dept' ? '' : 'brand'}">${ROLES[u.role] || '—'}</span></td><td>${u.role === 'dept' ? esc(deptName(u.dept)) : '—'}</td><td>${u.active ? '<span class="pill ok">مفعّل</span>' : '<span class="pill danger">موقوف</span>'}</td>
+    ${list.map(u => `<tr><td><b>${esc(u.name || '—')}</b></td><td class="small" dir="ltr" style="text-align:right">${esc(u.email || '')}</td><td><span class="pill ${u.role === 'dept' ? '' : 'brand'}">${roleName(u) || '—'}</span></td><td>${u.role === 'dept' ? esc(deptName(u.dept)) : '—'}</td><td>${u.active ? '<span class="pill ok">مفعّل</span>' : '<span class="pill danger">موقوف</span>'}</td>
       <td class="row end">${u.uid === S.authUser.uid ? '<span class="small muted">أنت</span>' : `<button class="btn sm" data-act="userEdit" data-id="${u.uid}">تعديل</button><button class="btn sm ${u.active ? 'danger' : ''}" data-act="userToggle" data-id="${u.uid}">${u.active ? 'إيقاف' : 'تفعيل'}</button>`}${S.backend.mode === 'firebase' ? `<button class="btn sm ghost" data-act="userReset" data-email="${esc(u.email)}">إرسال رابط كلمة مرور</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div></div>
     <p class="small muted" style="margin-top:10px">إيقاف الحساب يمنعه فوراً من قراءة البيانات وتعديلها. لحذف الحساب نهائياً من Firebase استخدم لوحة Firebase > Authentication.</p>`;
@@ -130,21 +130,22 @@ function userForm(u) {
     <label class="field"><span>الاسم</span><input class="in" id="ufName" value="${esc(u.name || '')}" placeholder="مثال: أ. ريم — قسم الاتصالات" autofocus></label>
     ${isNew ? `<label class="field"><span>البريد الإلكتروني</span><input class="in" id="ufEmail" type="email" dir="ltr" placeholder="telecom@college.edu"></label>
     <label class="field"><span>كلمة المرور الأولى</span><input class="in" id="ufPw" dir="ltr" value="${pw}"><small>أرسلها للمستخدم، ويستطيع تغييرها لاحقاً من "نسيت كلمة المرور".</small></label>` : `<p class="small muted" dir="ltr" style="text-align:right">${esc(u.email)}</p>`}
-    <label class="field"><span>الدور</span><select class="in" id="ufRole"><option value="dept"${u.role === 'dept' ? ' selected' : ''}>رئيس قسم (يعدّل برنامج قسمه وامتحاناته فقط)</option><option value="affairs"${u.role === 'affairs' ? ' selected' : ''}>مدير الشؤون العلمية (ينسّق الامتحانات ويعتمدها، ويرى كل البرامج)</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>مدير (كل الصلاحيات)</option></select></label>
-    <label class="field"><span>القسم</span><select class="in" id="ufDept">${opts(depts(), u.dept, d => d.name, d => d.id)}</select></label>
+    <label class="field"><span>الدور</span><select class="in" id="ufRole" data-on="ufRole"><option value="dept"${u.role === 'dept' && !isDeputy(u) ? ' selected' : ''}>رئيس قسم (يعدّل برنامج قسمه وامتحاناته فقط)</option><option value="deputy"${isDeputy(u) ? ' selected' : ''}>نائب رئيس قسم (صلاحيات رئيس القسم نفسها)</option><option value="affairs"${u.role === 'affairs' ? ' selected' : ''}>مدير الشؤون العلمية (ينسّق الامتحانات ويعتمدها، ويرى كل البرامج)</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>مدير (كل الصلاحيات)</option></select></label>
+    <label class="field${u.role === 'dept' ? '' : ' hidden'}" id="ufDeptBox"><span>القسم</span><select class="in" id="ufDept">${opts(depts(), u.dept, d => d.name, d => d.id)}</select></label>
     </div><div class="drawer-f"><button class="btn primary" data-act="ufSave" data-id="${isNew ? '' : u.uid}">${isNew ? 'إنشاء الحساب' : 'حفظ'}</button></div></aside>`);
 }
 ACT.userNew = () => userForm(null);
+ON.ufRole = el => $('ufDeptBox').classList.toggle('hidden', !['dept', 'deputy'].includes(el.value));
 ACT.userEdit = el => userForm(USERS.find(u => u.uid === el.dataset.id));
 ACT.ufSave = async el => {
-  const name = $('ufName').value.trim(), role = $('ufRole').value, dept = role === 'dept' ? $('ufDept').value : '';
-  if (el.dataset.id) { await run(() => S.backend.setProfile(el.dataset.id, { name, role, dept }), 'تم حفظ المستخدم'); USERS = null; closeOverlay(); rerender(); return; }
+  const name = $('ufName').value.trim(), pick = $('ufRole').value, role = pick === 'deputy' ? 'dept' : pick, title = pick === 'deputy' ? 'deputy' : '', dept = role === 'dept' ? $('ufDept').value : '';
+  if (el.dataset.id) { await run(() => S.backend.setProfile(el.dataset.id, { name, role, title, dept }), 'تم حفظ المستخدم'); USERS = null; closeOverlay(); rerender(); return; }
   const email = $('ufEmail').value.trim().toLowerCase(), pw = $('ufPw').value;
   if (!email || !name) { toast('اكتب الاسم والبريد', true); return; }
   el.disabled = true;
   try {
     const nid = await S.backend.createUser(email, pw);
-    await S.backend.setProfile(nid, { email, name, role, dept, active: true, createdAt: Date.now() });
+    await S.backend.setProfile(nid, { email, name, role, title, dept, active: true, createdAt: Date.now() });
     USERS = null; closeOverlay(); rerender();
     openOverlay(`<div class="modal"><h2>تم إنشاء الحساب</h2><p>أرسل هذه البيانات إلى ${esc(name)}:</p><div class="alert info" dir="ltr" style="text-align:left">${esc(location.href.split('#')[0])}<br>${esc(email)}<br>${esc(pw)}</div><div class="row end"><button class="btn" data-act="copyCred" data-t="${esc(`رابط النظام: ${location.href.split('#')[0]}\nالبريد: ${email}\nكلمة المرور: ${pw}`)}">نسخ</button><button class="btn primary" data-act="closeOv">تم</button></div></div>`, { center: true });
   } catch (e) { toast(S.errText(e), true); el.disabled = false; }

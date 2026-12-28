@@ -68,6 +68,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .sem-pick .tiny { color: var(--bar-ink); }
 .sem-pick select { appearance: none; -webkit-appearance: none; border: 0; outline: 0; color: #fff; font-weight: 600; cursor: pointer; min-height: 40px; max-width: 280px; padding-block: 4px; padding-inline: 2px 34px; text-overflow: ellipsis; border-radius: 10px; background: var(--chev) no-repeat left 12px center / 14px transparent; }
 select option, select optgroup { background: var(--surface); color: var(--ink); }
+select option:checked { background: var(--brand); color: #fff; }
 .theme-btn { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.08); color: #fff; cursor: pointer; }
 .theme-btn:hover { background: rgba(255,255,255,.16); }
 .theme-btn svg { width: 20px; height: 20px; grid-area: 1 / 1; transition: transform .35s, opacity .2s; }

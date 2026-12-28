@@ -5,6 +5,8 @@ export const DRAG = {};
 let P = null, D = null, eatClick = false;
 const HOLD = 320, MOVE = 6;
 
+document.addEventListener('pointerdown', () => { eatClick = false; }, true);
+document.addEventListener('keydown', () => { eatClick = false; }, true);
 document.addEventListener('pointerdown', e => {
   if (D || P || e.button || !e.isPrimary) return;
   const card = e.target.closest('[data-drag]'); if (!card || !DRAG[card.dataset.drag]) return;
@@ -60,7 +62,7 @@ function finish(drop) {
   const d = D; D = null; cancelAnimationFrame(d.raf);
   d.g.remove(); d.hint.remove(); d.card.classList.remove('drag-src'); document.body.classList.remove('dragging');
   d.cells.forEach((r, td) => td.classList.remove('dz-' + r.st, 'dz-over'));
-  eatClick = true; setTimeout(() => { eatClick = false; }, 60);
+  eatClick = true; // نتجاهل النقرة الناتجة عن الإفلات نفسه، وتُلغى مع أي ضغطة جديدة
   S.dragging = false;
   const r = d.over && d.cells.get(d.over);
   if (S.renderLater) { S.renderLater = false; window.__render(); }

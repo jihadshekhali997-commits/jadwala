@@ -1,6 +1,6 @@
 // نقطة التشغيل: اختيار الخادم، الدخول، الهيكل، التنقل
 import { FIREBASE_CONFIG, OWNER_EMAIL } from './config.js';
-import { S, ACT, ON, $, esc, sem, isAdmin, deptName, STATUS, toast, openOverlay, closeOverlay, run, ICON, LOGO, opts, ROLES } from './core.js';
+import { S, ACT, ON, $, esc, sem, isAdmin, deptName, STATUS, toast, openOverlay, closeOverlay, run, ICON, LOGO, opts, roleName } from './core.js';
 import { viewDash, viewProgram, viewCohorts, viewRooms, viewTables } from './pages.js';
 import { themeBtn, transition, markNow, nowSlot } from './theme.js';
 import { studentWeek, loadMe } from './student.js';
@@ -150,7 +150,7 @@ function shell(body, bare = false, route = '') {
     <div class="spacer"></div>
     ${S.sems.length ? `<label class="sem-pick"><span class="tiny">الفصل</span><select data-on="pickSem" aria-label="الفصل الدراسي">${S.sems.map(s => `<option value="${s.id}"${s.id === S.semId ? ' selected' : ''}>${esc(s.name)}${s.status === 'draft' ? ' (مسودة)' : ''}</option>`).join('')}</select></label>` : ''}
     ${themeBtn()}
-    <div class="user-chip"><div class="av">${esc((p.name || p.email || '؟').trim().charAt(0))}</div><div><b>${esc(p.name || '')}</b><div class="tiny" style="color:var(--bar-ink)">${p.role === 'dept' ? 'قسم ' + esc(deptName(p.dept)) : ROLES[p.role] || ''}</div></div>
+    <div class="user-chip"><div class="av">${esc((p.name || p.email || '؟').trim().charAt(0))}</div><div><b>${esc(p.name || '')}</b><div class="tiny" style="color:var(--bar-ink)">${roleName(p)}${p.role === 'dept' ? '، ' + esc(deptName(p.dept)) : ''}</div></div>
       <button class="btn sm ghost" style="color:#fff" data-act="logout">خروج</button></div>
   </div></header>
   <div class="layout${bare ? '" style="grid-template-columns:minmax(0,1fr)' : ''}">${nav}<main id="main">${body}</main></div>`;
