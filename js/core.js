@@ -61,14 +61,15 @@ const byRoom = (a, b) => (parseInt(a.name.replace(/\D/g, '')) || 999) - (parseIn
 
 /* ---------- واجهة ---------- */
 let toastT;
-export function toast(msg, err = false) {
+export function toast(msg, err = false, action = null) {
   const t = $('toast'); if (!t) return;
   t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '');
-  clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', err ? 5200 : 3200);
+  if (action) { const b = document.createElement('button'); b.className = 'toast-btn'; b.textContent = action.label; b.onclick = () => { t.className = 'toast'; action.fn(); }; t.append(b); }
+  clearTimeout(toastT); toastT = setTimeout(() => t.className = 'toast', action ? 8000 : err ? 5200 : 3200);
 }
 export function openOverlay(html, { center = false, onClose } = {}) {
-  closeOverlay();
-  const o = document.createElement('div'); o.className = 'overlay' + (center ? ' center' : ''); o.id = 'overlay';
+  const again = !!$('overlay'); closeOverlay(); // إعادة رسم نافذة مفتوحة لا تعيد حركة الفتح
+  const o = document.createElement('div'); o.className = 'overlay' + (center ? ' center' : '') + (again ? '' : ' open'); o.id = 'overlay';
   o.innerHTML = html; document.body.appendChild(o);
   o.addEventListener('click', e => { if (e.target === o) closeOverlay(); });
   o._onClose = onClose;

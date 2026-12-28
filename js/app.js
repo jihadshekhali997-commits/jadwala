@@ -2,7 +2,9 @@
 import { FIREBASE_CONFIG, OWNER_EMAIL } from './config.js';
 import { S, ACT, ON, $, esc, sem, isAdmin, deptName, STATUS, toast, openOverlay, closeOverlay, run, ICON, LOGO, opts, ROLES } from './core.js';
 import { viewDash, viewProgram, viewCohorts, viewRooms, viewTables } from './pages.js';
-import { viewExams, publicExams, ensureExams, resetExams } from './exams.js';
+import { themeBtn, transition, markNow, nowSlot } from './theme.js';
+import { studentWeek, loadMe } from './student.js';
+import { viewExams, publicExams, ensureExams, resetExams, examsNow, activeExams } from './exams.js';
 import { viewSetup, viewSems, viewUsers, viewDepts, viewRoomCfg, viewData, bindDrop, resetUsersCache } from './admin.js';
 
 const app = $('app');
@@ -22,7 +24,7 @@ async function boot() {
     document.body.insertAdjacentHTML('afterbegin', `<div class="demo-banner">وضع التجربة: البيانات محفوظة في متصفحك فقط، ولم يُربط النظام بـ Firebase بعد. <button class="btn sm ghost" data-act="demoReset">إعادة بيانات التجربة</button></div>`);
   }
   S.backend.onAuth(onAuth);
-  window.addEventListener('hashchange', () => { S.route = (location.hash.slice(1) || 'dash'); if (readPublicHash() && !S.authUser) { S.publicMode = true; switchSem(); } else render(true); });
+  window.addEventListener('hashchange', () => { S.route = (location.hash.slice(1) || 'dash'); if (readPublicHash() && !S.authUser) { S.publicMode = true; switchSem(); } else transition(() => { render(true); scrollTo(0, 0); }); });
   S.route = location.hash.slice(1) || 'dash'; readPublicHash();
   render();
 }
@@ -40,7 +42,7 @@ ACT.demoReset = () => S.backend.reset();
 
 async function onAuth(u) {
   Object.values(S.unsub).forEach(f => typeof f === 'function' && f()); S.unsub = {};
-  S.authUser = u; S.profile = null; S.configReady = false; S.deptsReady = false; S.sems = []; S.depts = {}; resetUsersCache(); resetExams();
+  S.authUser = u; S.profile = null; S.configReady = false; S.deptsReady = false; S.sems = []; S.depts = {}; S.meDone = false; resetUsersCache(); resetExams();
   if (!u) { S.authReady = true; S.publicMode = /^#(exams-)?public/.test(location.hash); startPublic(); render(); return; }
   try {
     let p = await S.backend.getProfile(u.uid);
@@ -89,19 +91,20 @@ function startPublic() {
   ensureExams(true);
 }
 ACT.pubTab = el => { S.pubTab = el.dataset.v; history.replaceState(null, '', el.dataset.v === 'exams' ? '#exams-public' : '#public'); render(true); };
-ACT.goPublic = () => { S.pubTab = PUB.sems.length ? 'week' : 'exams'; S.publicMode = true; history.replaceState(null, '', '#public'); switchSem(); };
+ACT.goPublic = () => { S.pubTab = PUB.sems.length && !activeExams().length ? 'week' : 'exams'; S.publicMode = true; history.replaceState(null, '', '#public'); switchSem(); };
 ACT.goLogin = () => { S.publicMode = false; history.replaceState(null, '', location.pathname); render(); };
 
 /* ---------- الرسم ---------- */
 // التحديث الحي يعيد رسم الصفحة: نحفظ ما يكتبه المستخدم وموضع التمرير حتى لا يضيعا
 const fieldKey = el => el.id ? '#' + CSS.escape(el.id) : el.dataset?.on ? `[data-on="${el.dataset.on}"]` + ['i', 'k', 'y'].filter(k => el.dataset[k] != null).map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`).join('') : '';
 function render(fresh = false) {
+  if (S.dragging) { S.renderLater = true; return; } // لا نبدّل الشبكة تحت يد المستخدم
   const f = document.activeElement, inApp = !fresh && f && app.contains(f) && /^(INPUT|SELECT)$/.test(f.tagName);
   const keep = inApp ? { key: fieldKey(f), v: f.value, a: f.type === 'text' ? f.selectionStart : null } : null;
   const login = [$('lgEmail')?.value, $('lgPw')?.value], sx = [...app.querySelectorAll('.scroll')].map(x => x.scrollLeft), y = scrollY;
   const typed = keep && f.defaultValue !== undefined && f.type !== 'checkbox' && f.value !== f.defaultValue;
   if (typed) f.dataset.stale = '1';
-  draw();
+  draw(); markNow(); entrance();
   if (fresh) return;
   if ($('lgEmail') && login[0]) $('lgEmail').value = login[0];
   if ($('lgPw') && login[1]) $('lgPw').value = login[1];
@@ -109,6 +112,15 @@ function render(fresh = false) {
   if (keep?.key) { const n = app.querySelector(keep.key); if (n && n.tagName === f.tagName) { if (typed) { n.value = keep.v; n.dataset.restored = '1'; } n.focus({ preventScroll: true }); if (keep.a != null) try { n.setSelectionRange(keep.a, keep.a); } catch (e) {} } }
   if (scrollY !== y) scrollTo(0, y);
 }
+// الشبكة تمتلئ يوماً بعد يوم عند فتح صفحة جديدة فقط، لا عند كل تحديث حي
+let lastView = '', lastNow = '';
+function entrance() {
+  const m = app.querySelector('main'), v = [S.authUser?.uid, S.route, S.semId, S.ui.exTab, S.pubTab, S.publicMode].join('|');
+  if (!m || m.querySelector('.loader') || v === lastView) return;
+  lastView = v; m.classList.add('enter');
+  m.querySelectorAll('.tt tbody').forEach(b => [...b.rows].forEach((r, i) => r.style.setProperty('--row', Math.min(i, 14))));
+}
+setInterval(() => { const k = JSON.stringify(nowSlot(sem())) + (S.authUser ? examsNow(false)?.key || '' : ''); if (k !== lastNow) { const first = !lastNow; lastNow = k; if (!first) render(); } markNow(); }, 30000);
 function draw() {
   closeIfStale();
   if (!S.authReady) { app.innerHTML = '<div class="loader">جارٍ التحميل…</div>'; return; }
@@ -136,8 +148,9 @@ function shell(body, bare = false, route = '') {
   return `<header class="topbar"><div class="topbar-in">
     <a class="brand" href="#dash">${LOGO}<div><b>جدولة</b><span>${esc(S.college?.name || 'نظام إدارة القاعات والبرامج')}</span></div></a>
     <div class="spacer"></div>
-    ${S.sems.length ? `<label class="sem-pick"><span class="tiny" style="color:#a9cbc4">الفصل</span><select data-on="pickSem" aria-label="الفصل الدراسي">${S.sems.map(s => `<option value="${s.id}"${s.id === S.semId ? ' selected' : ''}>${esc(s.name)}${s.status === 'draft' ? ' (مسودة)' : ''}</option>`).join('')}</select></label>` : ''}
-    <div class="user-chip"><div class="av">${esc((p.name || p.email || '؟').trim().charAt(0))}</div><div><b>${esc(p.name || '')}</b><div class="tiny" style="color:#a9cbc4">${p.role === 'dept' ? 'قسم ' + esc(deptName(p.dept)) : ROLES[p.role] || ''}</div></div>
+    ${S.sems.length ? `<label class="sem-pick"><span class="tiny">الفصل</span><select data-on="pickSem" aria-label="الفصل الدراسي">${S.sems.map(s => `<option value="${s.id}"${s.id === S.semId ? ' selected' : ''}>${esc(s.name)}${s.status === 'draft' ? ' (مسودة)' : ''}</option>`).join('')}</select></label>` : ''}
+    ${themeBtn()}
+    <div class="user-chip"><div class="av">${esc((p.name || p.email || '؟').trim().charAt(0))}</div><div><b>${esc(p.name || '')}</b><div class="tiny" style="color:var(--bar-ink)">${p.role === 'dept' ? 'قسم ' + esc(deptName(p.dept)) : ROLES[p.role] || ''}</div></div>
       <button class="btn sm ghost" style="color:#fff" data-act="logout">خروج</button></div>
   </div></header>
   <div class="layout${bare ? '" style="grid-template-columns:minmax(0,1fr)' : ''}">${nav}<main id="main">${body}</main></div>`;
@@ -152,7 +165,7 @@ function blockedView() {
 function loginView() {
   const demo = S.backend.mode === 'demo';
   return `<div class="auth-wrap">
-    <section class="auth-art"><div class="brand">${LOGO}<div><b>جدولة</b><span>${esc(S.college?.name || 'نظام إدارة القاعات والبرامج الدراسية')}</span></div></div>
+    <section class="auth-art"><div class="row between"><div class="brand">${LOGO}<div><b>جدولة</b><span>${esc(S.college?.name || 'نظام إدارة القاعات والبرامج الدراسية')}</span></div></div>${themeBtn()}</div>
       <div><h1>برنامج الكلية كلّه في شبكة واحدة، بلا تضارب.</h1><p style="margin-top:10px">كل قسم يُدخل برنامجه الأسبوعي، والنظام يمنع حجز القاعة نفسها مرتين، ويمنع تعارض محاضرات الطلاب، وينبّه إلى انشغال المدرّس وسعة القاعة.</p></div>
       ${boardArt()}
       ${PUB.sems.length || S.exams?.length ? `<button class="btn" style="align-self:flex-start" data-act="goPublic">عرض الجداول المنشورة للطلاب</button>` : '<span></span>'}
@@ -186,12 +199,12 @@ ACT.ownerSignup = () => !S.college && openOverlay(`<form class="modal" data-act-
 ACT.closeOv = () => closeOverlay();
 
 function publicView() {
-  applyPublicWant();
+  loadMe(); applyPublicWant();
   const sm = sem();
   return `<header class="topbar"><div class="topbar-in"><a class="brand" href="#">${LOGO}<div><b>جدولة</b><span>${esc(S.college?.name || '')}</span></div></a><div class="spacer"></div>
     ${PUB.sems.length > 1 && S.pubTab !== 'exams' ? `<label class="sem-pick"><select data-on="pickSem">${opts(PUB.sems, S.semId, s => s.name, s => s.id)}</select></label>` : ''}
-    <button class="btn sm" data-act="goLogin">دخول الموظفين</button></div></header>
-    <div class="layout" style="grid-template-columns:minmax(0,1fr)"><main>${S.exams?.length || S.pubTab === 'exams' ? `<div class="seg" style="margin-bottom:14px"><button class="${S.pubTab !== 'exams' ? 'on' : ''}" data-act="pubTab" data-v="week">البرنامج الأسبوعي</button><button class="${S.pubTab === 'exams' ? 'on' : ''}" data-act="pubTab" data-v="exams">الامتحانات</button></div>` : ''}${S.pubTab === 'exams' ? publicExams() : !sm ? '<div class="card empty">لا توجد جداول منشورة حالياً.</div>' : !S.deptsReady ? '<div class="loader">جارٍ التحميل…</div>' : viewTables(true)}</main></div>`;
+    ${themeBtn()}<button class="btn sm" data-act="goLogin">دخول الموظفين</button></div></header>
+    <div class="layout" style="grid-template-columns:minmax(0,1fr)"><main>${S.exams?.length || S.pubTab === 'exams' ? `<div class="seg" style="margin-bottom:14px"><button class="${S.pubTab !== 'exams' ? 'on' : ''}" data-act="pubTab" data-v="week">البرنامج الأسبوعي</button><button class="${S.pubTab === 'exams' ? 'on' : ''}" data-act="pubTab" data-v="exams">الامتحانات</button></div>` : ''}${S.pubTab === 'exams' ? publicExams() : !sm ? '<div class="card empty">لا توجد جداول منشورة حالياً.</div>' : !S.deptsReady ? '<div class="loader">جارٍ التحميل…</div>' : studentWeek(activeExams().length > 0)}</main></div>`;
 }
 
 /* ---------- تفويض الأحداث ---------- */

@@ -37,7 +37,7 @@ export function daysFor(ss) { const sm = sem(); return sm.days.filter(d => d !==
 export function tableHTML(t, { changed } = {}) {
   const sm = sem(); const days = daysFor(t.ss);
   return `<section class="card flat" style="padding:0;overflow:hidden">
-    <div style="background:var(--brand-ink);color:#fff;padding:12px 16px" class="row between"><h3 style="color:#fff">${esc(t.title)}</h3><span class="tiny" style="color:#a9cbc4">${esc(sm.name)}</span></div>
+    <div style="background:var(--bar);color:#fff;padding:12px 16px" class="row between"><h3 style="color:#fff">${esc(t.title)}</h3><span class="tiny" style="color:var(--bar-ink)">${esc(sm.name)}</span></div>
     ${t.sub ? `<div class="small muted" style="padding:8px 16px;border-bottom:1px solid var(--line)">${esc(t.sub)}</div>` : ''}
     <div class="scroll"><table class="tt"><thead><tr><th>اليوم</th>${sm.slots.map((x, i) => `<th>الفترة ${i + 1}<small dir="ltr">${esc(x.start)}–${esc(x.end)}</small></th>`).join('')}</tr></thead><tbody>
     ${days.map(d => { const any = t.ss.some(s => s.day === d); return `<tr><td class="day">${d}</td>${any ? sm.slots.map((_, i) => {

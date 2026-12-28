@@ -4,6 +4,9 @@ import { uid, normName, flatten } from './logic.js';
 import { examDates, dayName, fmtDate, need, seatsOf, examCap, flatEx, examRooms, placed, checkExam, roomLoad, allocRooms, autoExams, subjectsFrom, newExam } from './exam-logic.js';
 import { drawGrids, printDoc, sheet, newBook, xlsxReady } from './print.js';
 import { slotRow, ALL_DAYS } from './admin.js';
+import { DRAG } from './drag.js';
+import { saveMe } from './student.js';
+import { mins } from './theme.js';
 
 const rerender = () => window.__render();
 const U = () => S.ui;
@@ -37,7 +40,32 @@ function ensureExDepts(pub = false) {
   S.unsub.exD?.(); S.exDepts = {}; S.exDReady = !S.examId; S.unsub.exDFor = S.examId;
   if (S.examId) S.unsub.exD = S.backend.watchExamDepts(S.examId, pub, d => { S.exDepts = d; S.exDReady = true; rerender(); }, e => { S.exErr = e; S.exDReady = true; rerender(); });
 }
-export function resetExams() { S.exams = []; S.examId = null; S.exDepts = {}; S.exReady = false; S.exDReady = false; S.exErr = null; ED = null; PROP = null; S.ui.exDept = undefined; S.ui.exYear = ''; S.ui.exTab = 'plan'; }
+/* ---------- امتحانات هذه اللحظة، للوحة المتابعة ---------- */
+const localDay = (d = new Date()) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+/** الدورات الجارية اليوم. قد تتداخل دورتان، مثل النظاميين وطلاب السنوات السابقة */
+export const activeExams = () => { const t = localDay(); return (S.exams || []).filter(e => e.start <= t && t <= e.end); };
+export function examsNow(watch = true) {
+  if (watch) ensureExams(); if (S.exErr) return null;
+  if (!S.exReady) return watch ? { loading: true } : null;
+  const act = activeExams(); if (!act.length) return null;
+  S.exNow ||= {};
+  if (watch) for (const e of act) if (!S.unsub['exNow_' + e.id]) {
+    S.unsub['exNow_' + e.id] = () => {};
+    S.unsub['exNow_' + e.id] = S.backend.watchExamDepts(e.id, false, d => { S.exNow[e.id] = d; rerender(); }, () => { S.exNow[e.id] = {}; rerender(); });
+  }
+  const today = localDay(), n = new Date(), t = n.getHours() * 60 + n.getMinutes(), next = [];
+  for (const e of act) for (const date of examDates(e)) {
+    if (date < today) continue;
+    const slot = e.slots.findIndex(s => date > today || mins(s.end) > t); if (slot < 0) continue;
+    next.push({ e, date, slot, start: mins(e.slots[slot].start), live: date === today && mins(e.slots[slot].start) <= t }); break;
+  }
+  if (!next.length) return null;
+  const f = next.filter(x => x.live).length ? next.filter(x => x.live) : (() => { const m = next.reduce((a, b) => b.date < a.date || (b.date === a.date && b.start < a.start) ? b : a); return next.filter(x => x.date === m.date && x.start === m.start); })();
+  if (watch && f.some(x => !S.exNow[x.e.id])) return { loading: true };
+  const items = f.flatMap(x => flatEx(S.exNow[x.e.id] || {}).filter(i => i.date === x.date && i.slot === x.slot)), a = f[0];
+  return { live: a.live, today: a.date === today, day: `${dayName(a.date)} ${ltr(fmtDate(a.date))}`, date: a.date, when: slotT(a.e, a.slot), examId: a.e.id, items, key: f.map(x => x.e.id + x.date + x.slot + x.live).join() };
+}
+export function resetExams() { S.exNow = {};  S.exams = []; S.examId = null; S.exDepts = {}; S.exReady = false; S.exDReady = false; S.exErr = null; ED = null; PROP = null; S.ui.exDept = undefined; S.ui.exYear = ''; S.ui.exTab = 'plan'; }
 
 /* =================== الصفحة =================== */
 export function viewExams() {
@@ -67,7 +95,7 @@ function viewPlan(ex) {
   const all = flatEx(S.exDepts).filter(i => (!did || i.deptId === did) && (!y || i.year === y)).sort(byTime);
   const ed = did ? canEdit(did) : false, d = did ? exDept(did) : null, st = d?.status || 'draft';
   const off = all.filter(i => !placed(i) || !dates.includes(i.date) || i.slot >= ex.slots.length);
-  const card = i => { const c = chk[i.id]; return `<button class="ses${c.errors.length ? ' err' : c.warnings.length ? ' warn' : ''}${i.mixed ? ' joint' : ''}" style="--c:${deptColor(i.deptId)}" data-act="exItem" data-id="${esc(i.id)}" data-dept="${esc(i.deptId)}"><b>${esc(i.subject)}${i.carryOnly ? ' <span class="tag">حملة</span>' : ''}${i.mixed ? ' <span class="tag">مختلطة</span>' : ''}</b><span class="meta"><span>${did ? '' : esc(deptName(i.deptId)) + ' '}${esc(shortY(i.year))}</span><span>${need(i) || '؟'} متقدم</span><span>${esc(roomsTxt(i, false))}</span></span></button>`; };
+  const card = i => { const c = chk[i.id]; return `<button ${ed ? 'data-drag="ex"' : ''} class="ses${c.errors.length ? ' err' : c.warnings.length ? ' warn' : ''}${i.mixed ? ' joint' : ''}" style="--c:${deptColor(i.deptId)}" data-act="exItem" data-id="${esc(i.id)}" data-dept="${esc(i.deptId)}"><b>${esc(i.subject)}${i.carryOnly ? ' <span class="tag">حملة</span>' : ''}${i.mixed ? ' <span class="tag">مختلطة</span>' : ''}</b><span class="meta"><span>${did ? '' : esc(deptName(i.deptId)) + ' '}${esc(shortY(i.year))}</span><span>${need(i) || '؟'} متقدم</span><span>${esc(roomsTxt(i, false))}</span></span></button>`; };
   const bad = all.filter(i => chk[i.id].errors.length).length, short = all.filter(i => placed(i) && need(i) > seatsOf(i)).length;
   const stat = (n, l, cls = '') => `<div class="stat ${n ? cls : ''}"><b>${n}</b><span>${l}</span></div>`;
   return `<div class="stack">
@@ -80,14 +108,15 @@ function viewPlan(ex) {
       <div class="row" style="margin-inline-start:auto">${ed ? `<button class="btn primary" data-act="exAdd">+ امتحان</button><button class="btn" data-act="exImport">استيراد المواد من البرنامج</button>${d.items.length ? '<button class="btn" data-act="exAuto">توزيع تلقائي</button>' : ''}` : ''}
       ${did && S.profile.role === 'dept' && did === S.profile.dept && ex.status === 'open' ? (st === 'submitted' ? '<button class="btn" data-act="exWithdraw">سحب للتعديل</button>' : ed && d.items.length ? '<button class="btn accent" data-act="exSubmit">إرسال للاعتماد</button>' : '') : ''}</div>
     </div></div>
-    <div class="grid4">${stat(all.length, 'امتحان')}${stat(off.length, 'بلا موعد', 'warn')}${stat(bad, 'فيه تضارب', 'danger')}${stat(short, 'مقاعده لا تكفي', 'warn')}</div>
+    <div class="stats">${stat(all.length, 'امتحان')}${stat(off.length, 'بلا موعد', 'warn')}${stat(bad, 'فيه تضارب', 'danger')}${stat(short, 'مقاعده لا تكفي', 'warn')}</div>
     ${off.length ? `<div class="card"><div class="card-h"><h2>بحاجة إلى موعد</h2><span class="pill warn">${off.length}</span></div><div class="rooms-grid" style="grid-template-columns:repeat(auto-fill,minmax(210px,1fr))">${off.map(card).join('')}</div></div>` : ''}
     ${all.length || ed ? `<div class="scroll"><table class="tt" style="min-width:560px"><thead><tr><th>التاريخ</th>${ex.slots.map((x, i) => `<th>الفترة ${i + 1}<small dir="ltr">${esc(x.start)}–${esc(x.end)}</small></th>`).join('')}</tr></thead><tbody>
-      ${dates.map(dt => `<tr><td class="day">${dayName(dt)}<div class="tiny muted" dir="ltr">${fmtDate(dt)}</div></td>${ex.slots.map((_, i) => `<td class="${ed ? 'add' : ''}" ${ed ? `data-act="exAdd" data-date="${dt}" data-slot="${i}"` : ''}>${all.filter(x => x.date === dt && x.slot === i).map(card).join('')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<div class="card empty">لم يُدخل ${did ? 'هذا القسم' : 'أي قسم'} امتحاناته بعد.</div>`}
-    <p class="small muted">الإطار الأحمر: تضارب • المتقطّع: تنبيه. انقر أي امتحان لعرض السبب.${ed ? ' انقر أي خانة لإضافة امتحان.' : ''}</p></div>`;
+      ${dates.map(dt => `<tr><td class="day">${dayName(dt)}<div class="tiny muted" dir="ltr">${fmtDate(dt)}</div></td>${ex.slots.map((_, i) => `<td class="${ed ? 'add' : ''}" ${ed ? `data-act="exAdd" data-drop="ex" data-date="${dt}" data-slot="${i}"` : ''}>${all.filter(x => x.date === dt && x.slot === i).map(card).join('')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<div class="card empty">لم يُدخل ${did ? 'هذا القسم' : 'أي قسم'} امتحاناته بعد.</div>`}
+    <p class="small muted">الإطار الأحمر: تضارب • المتقطّع: تنبيه. انقر أي امتحان لعرض السبب.${ed ? ' انقر أي خانة لإضافة امتحان، أو اسحب امتحاناً إلى موعد آخر (على الهاتف: اضغط مطوّلاً ثم اسحب).' : ''}</p></div>`;
 }
-ON.exDeptSel = el => { U().exDept = el.value; rerender(); };
-ON.exYearSel = el => { U().exYear = el.value; rerender(); };
+const pubSave = () => { if (!S.authUser) { const u = U(); saveMe(u.exDept, u.exYear); u.ttDept = u.exDept; u.ttYear = u.exYear; u.ttGroup = ''; } };
+ON.exDeptSel = el => { U().exDept = el.value; pubSave(); rerender(); };
+ON.exYearSel = el => { U().exYear = el.value; pubSave(); rerender(); };
 
 /* ---------- الحفظ: داخل معاملة تعيد الفحص على أحدث بيانات كل الأقسام ---------- */
 function saveEx(deptId, fn, okMsg) {
@@ -121,6 +150,32 @@ ACT.exSubmit = async () => {
   setStatus(S.profile.dept, 'submitted', '', 'أُرسل البرنامج للاعتماد');
 };
 ACT.exWithdraw = () => setStatus(S.profile.dept, 'draft', '', 'عاد البرنامج إليك للتعديل');
+
+/* ---------- نقل امتحان بالسحب ---------- */
+DRAG.ex = card => {
+  const did = card.dataset.dept, it = exDept(did).items.find(x => x.id === card.dataset.id); if (!it || !canEdit(did)) return null;
+  const ex = exam(), c = ctx(ex), all = flatEx(S.exDepts), list = examRooms(ex, S.rooms), n = need(it);
+  const test = td => {
+    const date = td.dataset.date, slot = +td.dataset.slot; if (it.date === date && it.slot === slot) return { st: 'same', why: 'الموعد الحالي' };
+    let rooms = it.rooms || [], m = { ...it, date, slot, rooms }, r = checkExam(m, did, S.exDepts, c), note = '';
+    if (r.errors.length || (!rooms.length && n)) {
+      const e = checkExam({ ...m, rooms: [] }, did, S.exDepts, c).errors[0]; if (e) return { st: 'no', why: e };
+      const a = n ? allocRooms(n, it.mixed, roomLoad(all, date, slot, it.id), list, ex) : []; if (!a) return { st: 'no', why: 'لا توجد قاعات تكفي في هذا الموعد.' };
+      note = rooms.length ? 'القاعة محجوزة، ستُنقل إلى ' : 'متاح، '; rooms = a.map(x => ({ ...x, proctor: rooms.find(o => o.id === x.id)?.proctor || '' })); m = { ...m, rooms }; r = checkExam(m, did, S.exDepts, c); if (r.errors.length) return { st: 'no', why: r.errors[0] };
+      note += rooms.map(x => roomName(x.id)).join('، ') || 'بلا قاعة';
+    }
+    const w = r.warnings.find(x => /اليوم نفسه|الحاملين|المراقب/.test(x));
+    return { st: w || (note && it.rooms?.length) ? 'alt' : 'ok', why: w || note || `متاح، ${rooms.map(x => roomName(x.id)).join('، ') || 'بلا قاعة'}`, rooms };
+  };
+  const put = p => saveEx(did, l => { const x = l.find(z => z.id === it.id); if (!x) throw new Error('حُذف هذا الامتحان.'); Object.assign(x, p); return l; });
+  return { test, async drop(td, r) {
+    if (r.st === 'same') return; if (r.st === 'no') { toast(r.why, true); return; }
+    try {
+      await put({ date: td.dataset.date, slot: +td.dataset.slot, rooms: r.rooms });
+      toast(`نُقل امتحان «${it.subject}» إلى ${dayName(td.dataset.date)} ${ltr(fmtDate(td.dataset.date))}، الفترة ${+td.dataset.slot + 1}`, false, { label: 'تراجع', fn: () => put({ date: it.date, slot: it.slot, rooms: it.rooms }).then(() => toast('أُعيد إلى موعده السابق'), () => {}) });
+    } catch (e) { /* عُرض السبب في الرسالة */ }
+  } };
+};
 
 /* ---------- محرر الامتحان ---------- */
 let ED = null;
@@ -328,7 +383,7 @@ function viewOut(ex) {
     ${drafts.length ? `<div class="alert warn">غير معتمد بعد: ${drafts.map(id => esc(deptName(id))).join('، ')}. لا توزّع هذه الجداول قبل الاعتماد.</div>` : ''}
     ${mode === 'prog' ? g.map(t => gridHTML(t)).join('') || '<div class="card empty">لا توجد امتحانات لها موعد.</div>' : rows.length ? `<div class="card"><div class="scroll">${roomsTable(ex, rows)}</div></div>` : '<div class="card empty">لا توجد امتحانات لها موعد.</div>'}</div>`;
 }
-const gridHTML = t => `<section class="card flat" style="padding:0;overflow:hidden"><div style="background:var(--brand-ink);padding:12px 16px" class="row between"><h3 style="color:#fff">${esc(t.title2)}</h3><span class="tiny" style="color:#a9cbc4">${esc(t.title)}</span></div><div class="scroll"><table class="tt" style="min-width:${120 + t.cols.length * 150}px"><thead><tr><th>${t.head}</th>${t.cols.map(c => `<th>${esc(c.a)}${c.b ? `<small dir="ltr">${esc(c.b)}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr><td class="day">${r.d}<div class="tiny muted" dir="ltr">${r.d2}</div></td>${r.cells.map(c => `<td>${c.map(i => `<div class="ses" style="--c:${esc(i.color)}"><b>${esc(i.a)}</b><span class="meta">${esc(i.b)}</span></div>`).join('')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+const gridHTML = t => `<section class="card flat" style="padding:0;overflow:hidden"><div style="background:var(--bar);padding:12px 16px" class="row between"><h3 style="color:#fff">${esc(t.title2)}</h3><span class="tiny" style="color:var(--bar-ink)">${esc(t.title)}</span></div><div class="scroll"><table class="tt" style="min-width:${120 + t.cols.length * 150}px"><thead><tr><th>${t.head}</th>${t.cols.map(c => `<th>${esc(c.a)}${c.b ? `<small dir="ltr">${esc(c.b)}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr><td class="day">${r.d}<div class="tiny muted" dir="ltr">${r.d2}</div></td>${r.cells.map(c => `<td>${c.map(i => `<div class="ses" style="--c:${esc(i.color)}"><b>${esc(i.a)}</b><span class="meta">${esc(i.b)}</span></div>`).join('')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
 const roomsTable = (ex, rows) => `<table class="data"><thead><tr><th>التاريخ</th><th>الوقت</th><th>القاعة</th><th>المادة</th><th>القسم والسنة</th><th>العدد</th><th>المراقبون</th></tr></thead><tbody>${rows.map(({ i, r }) => `<tr><td class="nowrap">${dayName(i.date)} ${ltr(fmtDate(i.date))}</td><td class="nowrap">${slotT(ex, i.slot)}</td><td><b>${r.id ? esc(roomName(r.id)) : '—'}</b>${i.mixed ? ' <span class="pill joint">مختلطة</span>' : ''}</td><td>${esc(i.subject)}${i.carryOnly ? ' (حملة)' : ''}</td><td>${esc(deptName(i.deptId))} - ${esc(shortY(i.year))}</td><td>${r.seats || '—'}</td><td>${esc(r.proctor || '')}</td></tr>`).join('')}</tbody></table>`;
 ACT.exOut = el => { U().exOut = el.dataset.v; rerender(); };
 const fname = () => { const u = U(), did = curEx(); return `امتحانات_${did ? deptName(did) : 'كل_الأقسام'}${u.exOut === 'rooms' ? '_القاعات' : u.exYear ? '_' + u.exYear : ''}`.replace(/\s+/g, '_'); };
@@ -361,7 +416,10 @@ export function publicExams() {
   if (!has.some(d => d.id === u.exDept)) u.exDept = has[0].id;
   const ys = years().filter(y => exDept(u.exDept).items.some(i => placed(i) && i.year === y)); if (!ys.includes(u.exYear)) u.exYear = '';
   const its = exDept(u.exDept).items.filter(i => placed(i) && (!u.exYear || i.year === u.exYear)).sort(byTime);
+  const ds = [...new Set(its.map(i => i.date))], td = localDay(), tm = localDay(new Date(Date.now() + 864e5)), old = ds.filter(d => d < td);
+  const day = d => `<div class="card" style="padding:14px"><h3>${dayName(d)} ${ltr(fmtDate(d))}${d === td ? ' <span class="pill brand">اليوم</span>' : d === tm ? ' <span class="pill warn">غداً</span>' : ''}</h3><div class="stack" style="gap:8px;margin-top:8px">${its.filter(i => i.date === d).map(i => `<div class="ses" style="--c:${deptColor(i.deptId)};cursor:default;margin:0"><b style="font-size:15px">${esc(i.subject)}${i.carryOnly ? ' (حملة)' : ''}</b><span class="meta" style="font-size:13px"><span>${slotT(ex, i.slot)}</span>${u.exYear ? '' : `<span>${esc(i.year)}</span>`}<span>${esc(roomsTxt(i, false))}</span>${i.note ? `<span>${esc(i.note)}</span>` : ''}</span></div>`).join('')}</div></div>`;
   return `<div class="page-head"><div><h1>${esc(ex.name)}</h1><p>قسم ${esc(deptFull(u.exDept))}${u.exYear ? ' - ' + esc(u.exYear) : ''}</p></div>${S.exams.length > 1 ? `<select class="in" style="width:auto" data-on="exPick">${opts(S.exams, ex.id, e => e.name, e => e.id)}</select>` : ''}</div>
     <div class="card" style="padding:14px;margin-bottom:14px"><div class="grid2"><label class="field"><span>القسم</span><select class="in" data-on="exDeptSel">${opts(has, u.exDept, d => d.name, d => d.id)}</select></label><label class="field"><span>السنة</span><select class="in" data-on="exYearSel"><option value="">كل السنوات</option>${opts(ys, u.exYear)}</select></label></div></div>
-    <div class="stack">${[...new Set(its.map(i => i.date))].map(d => `<div class="card" style="padding:14px"><h3>${dayName(d)} ${ltr(fmtDate(d))}</h3><div class="stack" style="gap:8px;margin-top:8px">${its.filter(i => i.date === d).map(i => `<div class="ses" style="--c:${deptColor(i.deptId)};cursor:default;margin:0"><b style="font-size:15px">${esc(i.subject)}${i.carryOnly ? ' (حملة)' : ''}</b><span class="meta" style="font-size:13px"><span>${slotT(ex, i.slot)}</span>${u.exYear ? '' : `<span>${esc(i.year)}</span>`}<span>${esc(roomsTxt(i, false))}</span>${i.note ? `<span>${esc(i.note)}</span>` : ''}</span></div>`).join('')}</div></div>`).join('')}</div>`;
+    ${old.length ? `<details class="card" style="padding:14px;margin-bottom:12px"><summary>الامتحانات المنتهية (${its.filter(i => i.date < td).length})</summary><div class="stack" style="margin-top:12px">${old.map(day).join('')}</div></details>` : ''}
+    <div class="stack">${ds.filter(d => d >= td).map(day).join('') || '<div class="card empty">انتهت امتحانات هذه السنة.</div>'}</div>`;
 }

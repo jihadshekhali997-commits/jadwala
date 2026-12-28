@@ -1,6 +1,10 @@
 // صفحات العمل: لوحة المتابعة، برنامج القسم، الدفعات، إشغال القاعات، الجداول
 import { S, ACT, ON, $, esc, sem, isAdmin, seesAll, depts, years, deptName, deptFull, ltr, deptColor, roomById, roomName, roomGroups, buildingName, slotLabel, slotTime, canEditDept, STATUS, toast, openOverlay, closeOverlay, confirmBox, run, opts, fmtTime, copyText, myName } from './core.js';
 import { checkSession, allConflicts, flatten, suggestRooms, splitCohort, suggestGroupCount, groupLabel, sessionSize, cohortOf, autoArrange, uid, covers, orphans } from './logic.js';
+import { nowSlot } from './theme.js';
+import { DRAG } from './drag.js';
+import { examsNow } from './exams.js';
+import { saveMe } from './student.js';
 import { buildTables, tableHTML, exportPng, exportPrint, exportTablesXlsx } from './print.js';
 
 export const rerender = () => window.__render();
@@ -14,6 +18,24 @@ const semBanner = deptId => {
   return `<div class="alert warn">${sm.status === 'locked' ? 'الفصل مقفل للتعديل. تواصل مع المدير إذا احتجت تغييراً.' : 'لم يفتح المدير هذا الفصل لتعديل الأقسام بعد.'}</div>`;
 };
 const deptSelect = (on = 'pickDept') => seesAll() ? `<label class="field"><span>القسم</span><select class="in" data-on="${on}">${opts(depts(), curDept(), d => d.name, d => d.id)}</select></label>` : '';
+
+/* =================== القاعات الآن =================== */
+function nowPanel(sm, all) {
+  if (!S.rooms.length) return '';
+  const e = examsNow(); if (e?.loading) return '<section class="now"><p>جارٍ تحميل قاعات الامتحانات…</p></section>';
+  const n = e || nowSlot(sm); if (!n) return '';
+  // المصدر: الامتحانات إن كانت الدورة جارية، وإلا البرنامج الأسبوعي
+  const here = e ? e.items : all.filter(s => s.day === n.day && covers(s).includes(n.slot)), at = id => here.filter(s => e ? s.rooms.some(r => r.id === id) : s.room === id);
+  const used = S.rooms.filter(r => at(r.id).length).length, ds = depts().filter(d => here.some(s => s.deptId === d.id && (e ? s.rooms.length : s.room)));
+  const what = e ? 'قاعات الامتحانات' : 'القاعات', when = e ? e.when : slotLabel(n.slot);
+  const go = e ? `data-act="nowExam" data-ex="${esc(e.examId)}" data-date="${esc(e.date)}"` : `data-act="nowRoom" data-day="${esc(n.day)}" data-slot="${n.slot}"`;
+  const short = r => r.name.replace(/^قاعة\s*/, '').replace(/^مخبر\s*/, '');
+  return `<section class="now" aria-label="القاعات الآن"><div class="now-h"><h2>${n.live ? '<span class="now-live"></span>' + what + ' الآن' : what + ' في الفترة القادمة'}</h2><p>${n.today ? 'اليوم' : esc(n.day)}، ${when}، <b style="color:#fff">${used}</b> مشغولة و<b style="color:#fff">${S.rooms.length - used}</b> متاحة</p></div>
+    <div class="now-b">${roomGroups().flatMap(g => g.parts.map(p => `<div class="now-g"><span>${esc(g.title)}، ${esc(p.title)}</span><div class="now-r">${p.items.map(r => { const it = at(r.id); const t = it.length ? it.map(s => `${s.subject} (${deptName(s.deptId)} ${s.year})`).join('، ') : 'متاحة'; return `<button class="now-c${it.length ? ' on' : ''}" ${it.length ? `style="--c:${esc(deptColor(it[0].deptId))}"` : ''} ${go} title="${esc(r.name + ': ' + t)}" aria-label="${esc(r.name + ': ' + t)}">${esc(short(r))}</button>`; }).join('')}</div></div>`)).join('')}</div>
+    ${ds.length ? `<div class="now-k">${ds.map(d => `<span><i style="--c:${esc(d.color)}"></i>${esc(d.short || d.name)}</span>`).join('')}</div>` : ''}</section>`;
+}
+ACT.nowExam = el => { S.examId = el.dataset.ex; S.ui.exTab = 'rooms'; S.ui.exDate = el.dataset.date; location.hash = '#exams'; };
+ACT.nowRoom = el => { S.ui.day = el.dataset.day; S.ui.slot = +el.dataset.slot; S.ui.roomView = 'map'; location.hash = '#rooms'; };
 
 /* =================== لوحة المتابعة =================== */
 export function viewDash() {
@@ -38,8 +60,8 @@ export function viewDash() {
   return `<div class="page-head"><div><h1>${mine ? 'قسم ' + esc(deptFull(mine)) : 'لوحة المتابعة'}</h1><p>${esc(sm.name)} • <span class="${STATUS[sm.status]?.[1]}">${STATUS[sm.status]?.[0]}</span>${sm.published ? ' <span class="pill brand">منشور للطلاب</span>' : ''}</p></div>
     <a class="btn primary" href="#program">فتح برنامج ${mine ? 'القسم' : 'الأقسام'}</a></div>
     <div class="stack lg">
-    <div class="grid4">${stat(scope.length, 'محاضرة مُدخلة')}${stat(cnt(C.room), 'تضارب قاعات', 'danger')}${stat(cnt(C.student), 'تضارب طلاب', 'danger')}${stat(cnt(C.teacher), 'تنبيه مدرّسين', 'warn')}</div>
-    <div class="grid2">${stat(noRoom, 'محاضرة بلا قاعة', 'warn')}${stat(capIssues.length, 'محاضرة تتجاوز سعة القاعة', 'warn')}</div>
+    ${nowPanel(sm, all)}
+    <div class="stats">${stat(scope.length, 'محاضرة مُدخلة')}${stat(cnt(C.room), 'تضارب قاعات', 'danger')}${stat(cnt(C.student), 'تضارب طلاب', 'danger')}${stat(cnt(C.teacher), 'تنبيه مدرّسين', 'warn')}${stat(noRoom, 'محاضرة بلا قاعة', 'warn')}${stat(capIssues.length, 'محاضرة تتجاوز سعة القاعة', 'warn')}</div>
     ${noTeacher ? `<div class="alert info">${noTeacher === scope.length ? 'لم يُدخل اسم أي مدرّس بعد' : `${noTeacher} محاضرة بلا اسم مدرّس`}، ولذلك لا يستطيع النظام كشف تعارض مواعيد المدرّسين فيها.</div>` : ''}
     ${mine ? '' : `<div class="card"><div class="card-h"><h2>تقدّم الأقسام</h2><span class="small muted">آخر تعديل لكل قسم</span></div><div class="scroll"><table class="data"><thead><tr><th>القسم</th><th>المحاضرات</th><th>السنوات</th><th>تضاربات</th><th>آخر تعديل</th></tr></thead><tbody>
       ${depts().map(dp => { const d = S.depts[dp.id]; const ss = d?.sessions || []; const own = new Set(ss.map(s => s.id)); const k = C.room.filter(([a, b]) => own.has(a.id) || own.has(b.id)).length + C.student.filter(([a]) => own.has(a.id)).length;
@@ -67,7 +89,7 @@ export function viewProgram() {
   const grid = `<div class="scroll"><table class="tt"><thead><tr><th>اليوم</th>${sm.slots.map((x, i) => `<th>الفترة ${i + 1}<small dir="ltr">${esc(x.start)}–${esc(x.end)}</small></th>`).join('')}</tr></thead><tbody>
     ${days.map(day => `<tr><td class="day">${day}</td>${sm.slots.map((_, i) => {
       const starts = ss.filter(s => s.day === day && s.slot === i), conts = ss.filter(s => s.day === day && s.slot < i && s.slot + (s.len || 1) > i);
-      return `<td class="${editable ? 'add' : ''}" ${editable ? `data-act="newSes" data-day="${day}" data-slot="${i}"` : ''}>${starts.map(s => `<button class="ses${cls(s)}${s.joint ? ' joint' : ''}" style="--c:${deptColor(did)}" data-act="editSes" data-id="${s.id}" data-dept="${did}"><b>${esc(s.subject)}${s.kind === 'lab' ? ' <span class="tag">عملي</span>' : ''}</b><span class="meta"><span>${esc(groupLabel(s))}</span><span>${esc(roomName(s.room))}</span>${s.teacher ? `<span>${esc(s.teacher)}</span>` : ''}${(s.len || 1) > 1 ? `<span>${s.len} فترات</span>` : ''}${s.joint ? '<span>مشتركة</span>' : ''}</span></button>`).join('')}${conts.map(s => `<button class="ses" style="--c:${deptColor(did)};opacity:.5" data-act="editSes" data-id="${s.id}" data-dept="${did}"><span class="meta">↤ تابع: ${esc(s.subject)}</span></button>`).join('')}</td>`;
+      return `<td class="${editable ? 'add' : ''}" ${editable ? `data-act="newSes" data-drop="ses" data-day="${day}" data-slot="${i}"` : ''}>${starts.map(s => `<button ${editable ? 'data-drag="ses"' : ''} class="ses${cls(s)}${s.joint ? ' joint' : ''}" style="--c:${deptColor(did)}" data-act="editSes" data-id="${s.id}" data-dept="${did}"><b>${esc(s.subject)}${s.kind === 'lab' ? ' <span class="tag">عملي</span>' : ''}</b><span class="meta"><span>${esc(groupLabel(s))}</span><span>${esc(roomName(s.room))}</span>${s.teacher ? `<span>${esc(s.teacher)}</span>` : ''}${(s.len || 1) > 1 ? `<span>${s.len} فترات</span>` : ''}${s.joint ? '<span>مشتركة</span>' : ''}</span></button>`).join('')}${conts.map(s => `<button class="ses" style="--c:${deptColor(did)};opacity:.5" data-act="editSes" data-id="${s.id}" data-dept="${did}"><span class="meta">↤ تابع: ${esc(s.subject)}</span></button>`).join('')}</td>`;
     }).join('')}</tr>`).join('')}</tbody></table></div>`;
   const list = `<div class="scroll"><table class="data"><thead><tr><th>اليوم</th><th>الوقت</th><th>المادة</th><th>الفئات</th><th>المدرّس</th><th>القاعة</th><th>الطلاب</th><th>الحالة</th></tr></thead><tbody>
     ${[...ss].sort((a, b) => days.indexOf(a.day) - days.indexOf(b.day) || a.slot - b.slot).map(s => { const r = roomById(s.room), n = sessionSize(d, s);
@@ -85,7 +107,7 @@ export function viewProgram() {
     </div>
     <p class="small muted" style="margin-top:10px">${coh.students ? `الدفعة: ${coh.students} طالباً` : 'لم يُحدَّد عدد طلاب الدفعة بعد'}${gNames.length ? ' • الفئات: ' + coh.groups.map(g => esc(g.name) + (g.size ? ` (${g.size})` : '')).join('، ') : ''} • <a href="#cohorts">تعديل الدفعة والفئات</a></p></div>
     ${S.ui.progView === 'list' ? list : grid}
-    <p class="small muted">${editable ? 'انقر أي خانة فارغة لإضافة محاضرة، أو انقر محاضرة لتعديلها أو نقلها.' : ''} الإطار الأحمر: تضارب يمنع الحفظ • المتقطّع: تنبيه (مدرّس مشغول أو بلا قاعة).</p>
+    <p class="small muted">${editable ? 'انقر أي خانة فارغة لإضافة محاضرة، أو انقر محاضرة لتعديلها، أو اسحبها إلى موعد آخر (على الهاتف: اضغط مطوّلاً ثم اسحب).' : ''} الإطار الأحمر: تضارب يمنع الحفظ • المتقطّع: تنبيه (مدرّس مشغول أو بلا قاعة).</p>
     </div>`;
 }
 ON.pickDept = el => { S.ui.deptId = el.value; S.ui.group = ''; rerender(); };
@@ -199,6 +221,28 @@ async function saveSessions(deptId, mutateSessions, okMsg) {
     return { sessions: after, cohorts: d.cohorts || {} };
   }, myName()), okMsg);
 }
+/* ---------- نقل محاضرة بالسحب ---------- */
+DRAG.ses = card => {
+  const did = card.dataset.dept, s = (S.depts[did]?.sessions || []).find(x => x.id === card.dataset.id); if (!s || !canEditDept(did)) return null;
+  const sm = sem(), ctx = { rooms: S.rooms, sem: sm, deptName }, size = sessionSize(S.depts[did], s);
+  const test = td => {
+    const day = td.dataset.day, slot = +td.dataset.slot; if (day === s.day && slot === s.slot) return { st: 'same', why: 'الموعد الحالي' };
+    const c = { ...s, day, slot }, r = checkSession(c, did, S.depts, ctx);
+    if (!r.errors.length) { const w = r.warnings.find(x => x.startsWith('المدرّس')); return { st: w ? 'alt' : 'ok', why: w || (s.room ? `متاح، ${roomName(s.room)}` : 'متاح، بلا قاعة'), room: s.room }; }
+    const e = checkSession({ ...c, room: '' }, did, S.depts, ctx).errors[0]; if (e) return { st: 'no', why: e };
+    // القاعة وحدها هي المشكلة: نقترح بديلاً للنظري فقط، لأن المخابر ليست متشابهة
+    const alt = s.kind === 'lab' || s.joint ? null : suggestRooms({ ...c, room: '' }, did, S.depts, S.rooms, 40).find(x => x.type === 'room' && (!size || !x.capacity || x.capacity >= size));
+    return alt ? { st: 'alt', why: `${roomName(s.room)} محجوزة، ستُنقل إلى ${alt.name}`, room: alt.id } : { st: 'no', why: r.errors[0] };
+  };
+  const put = p => saveSessions(did, l => { const x = l.find(z => z.id === s.id); if (!x) throw new Error('حُذفت هذه المحاضرة.'); Object.assign(x, p); return l; });
+  return { test, async drop(td, r) {
+    if (r.st === 'same') return; if (r.st === 'no') { toast(r.why, true); return; }
+    try {
+      await put({ day: td.dataset.day, slot: +td.dataset.slot, room: r.room });
+      toast(`نُقلت «${s.subject}» إلى ${td.dataset.day}، ${slotLabel(+td.dataset.slot, false)}${r.room !== s.room ? '، ' + roomName(r.room) : ''}`, false, { label: 'تراجع', fn: () => put({ day: s.day, slot: s.slot, room: s.room }).then(() => toast('أُعيدت إلى موعدها السابق'), () => {}) });
+    } catch (e) { /* عُرض السبب في الرسالة */ }
+  } };
+};
 ACT.edSave = async () => {
   const s = { ...ED.s, subject: ED.s.subject.trim(), teacher: (ED.s.teacher || '').trim() };
   await saveSessions(ED.deptId, list => { const i = list.findIndex(x => x.id === s.id); if (i >= 0) list[i] = s; else list.push(s); return list; }, ED.isNew ? 'تمت إضافة المحاضرة' : 'تم حفظ التعديل');
@@ -380,7 +424,7 @@ const ttFile = () => { const u = S.ui; return ('جدول_' + (u.ttMode === 'teac
 /** رابط مباشر لجدول قسم وسنة، يفتح للطلاب بلا تسجيل دخول */
 ACT.ttLink = () => { const u = S.ui, yi = years().indexOf(u.ttYear); copyText(location.href.split('#')[0] + '#public/' + u.ttDept + (yi >= 0 ? '/' + (yi + 1) : ''), 'نُسخ الرابط، أرسله للطلاب'); };
 ACT.ttMode = el => { S.ui.ttMode = el.dataset.v; rerender(); };
-ON.ttSel = el => { S.ui[el.dataset.k] = el.value; if (el.dataset.k === 'ttDept') { S.ui.ttYear = ''; S.ui.ttGroup = ''; } rerender(); };
+ON.ttSel = el => { S.ui[el.dataset.k] = el.value; if (el.dataset.k === 'ttDept') { S.ui.ttYear = ''; S.ui.ttGroup = ''; } if (!S.authUser) { const u = S.ui; saveMe(u.ttDept, u.ttYear, u.ttGroup); u.exDept = u.ttDept; u.exYear = u.ttYear; } rerender(); };
 ACT.ttPng = () => exportPng(currentTables(), ttFile());
 ACT.ttPrint = () => exportPrint(currentTables(), ttFile());
 ACT.ttXlsx = () => exportTablesXlsx(currentTables(), ttFile());
